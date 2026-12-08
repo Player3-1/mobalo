@@ -28,6 +28,19 @@ function getSessionToken(): string {
   }
 }
 
+function getWebSocketUrl(): string {
+  const custom = (import.meta.env.VITE_WS_URL as string | undefined)?.trim();
+  if (custom) {
+    let url = custom.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
+    if (!/\/ws($|\?)/i.test(url)) {
+      url = `${url.replace(/\/+$/, '')}/ws`;
+    }
+    return url;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws`;
+}
+
 export default function App() {
   const wsRef = useRef<WebSocket | null>(null);
   const [connected, setConnected] = useState(false);
@@ -69,8 +82,7 @@ export default function App() {
       if (!alive) return;
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return;
 
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      const ws = new WebSocket(getWebSocketUrl());
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -161,7 +173,14 @@ export default function App() {
         if (!alive) return;
         setConnected(false);
         window.clearInterval(pingTimer);
-        const delay = Math.min(2500, 350 * Math.pow(1.6, attempt++));
+        attempt += 1;
+        if (attempt >= 3) {
+          setErrorMsg('WebSocket sunucusuna bağlanılamadı. Vercel gibi statik sunucularda kalıcı WebSocket sunucusu (server.ts) çalışmaz; arka ucu Node/WebSocket destekli bir sunucuda çalıştırıp VITE_WS_URL tanımlayın.');
+        }
+        if (attempt >= 5) {
+          return;
+        }
+        const delay = Math.min(8000, 500 * Math.pow(2, attempt - 1));
         window.clearTimeout(reconnectTimer);
         reconnectTimer = window.setTimeout(connect, delay);
       };

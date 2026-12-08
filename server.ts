@@ -11,7 +11,7 @@ import type { ClientMessage, RoomSummary, ServerMessage, Team } from './src/shar
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+const PORT = process.env.NODE_ENV === 'production' ? Number(process.env.PORT) || 3000 : 3000;
 const rooms = new Map<string, GameRoom>();
 const clients = new Map<string, ClientConnection>();
 let playerSeq = 1;

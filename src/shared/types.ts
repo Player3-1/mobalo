@@ -277,7 +277,7 @@ export interface GameEvent {
     | 'execute'
     | 'leap'
     | 'nexus_explosion';
-  leapStyle?: 'wolf_q' | 'wolf_r' | 'blooder_r' | 'frogy_w' | 'frogy_r' | 'slime_r';
+  leapStyle?: 'wolf_q' | 'wolf_r' | 'blooder_r' | 'frogy_w' | 'frogy_r' | 'slime_r' | 'titan_e';
   angle?: number;
   text?: string;
   amount?: number;

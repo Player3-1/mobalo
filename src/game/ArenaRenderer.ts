@@ -71,6 +71,7 @@ interface ProjectedBar {
 
 const _v3 = new THREE.Vector3();
 const _v3b = new THREE.Vector3();
+const _hitVec = new THREE.Vector3();
 const _mouse = new THREE.Vector2();
 const _raycaster = new THREE.Raycaster();
 const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -101,21 +102,23 @@ function makeGrassTexture(): THREE.CanvasTexture {
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#152f23';
+  ctx.fillStyle = '#142c21';
   ctx.fillRect(0, 0, 512, 512);
 
-  // Soft mossy & sunlit meadow patches
-  for (let i = 0; i < 65; i++) {
+  // Soft mossy, emerald & sunlit meadow patches
+  for (let i = 0; i < 85; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 512;
-    const r = 18 + Math.random() * 38;
+    const r = 16 + Math.random() * 44;
     const g = ctx.createRadialGradient(x, y, 2, x, y, r);
-    if (i % 3 === 0) {
-      g.addColorStop(0, 'rgba(42, 108, 72, 0.24)');
-    } else if (i % 3 === 1) {
-      g.addColorStop(0, 'rgba(13, 30, 24, 0.34)');
+    if (i % 4 === 0) {
+      g.addColorStop(0, 'rgba(46, 118, 76, 0.28)');
+    } else if (i % 4 === 1) {
+      g.addColorStop(0, 'rgba(11, 26, 20, 0.36)');
+    } else if (i % 4 === 2) {
+      g.addColorStop(0, 'rgba(84, 142, 82, 0.16)');
     } else {
-      g.addColorStop(0, 'rgba(72, 128, 76, 0.14)');
+      g.addColorStop(0, 'rgba(30, 86, 62, 0.22)');
     }
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
@@ -124,17 +127,31 @@ function makeGrassTexture(): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  // Fine grass tufts & clover specks
-  for (let i = 0; i < 1800; i++) {
+  // Fine grass tufts & subtle clover/pebble accents
+  for (let i = 0; i < 2200; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 512;
-    const h = 3 + Math.random() * 5;
-    ctx.strokeStyle = i % 3 === 0 ? 'rgba(64, 152, 98, 0.28)' : 'rgba(14, 34, 24, 0.36)';
+    const h = 3 + Math.random() * 5.5;
+    ctx.strokeStyle =
+      i % 4 === 0
+        ? 'rgba(74, 168, 108, 0.3)'
+        : i % 4 === 1
+          ? 'rgba(12, 30, 21, 0.4)'
+          : 'rgba(52, 128, 84, 0.24)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.lineTo(x + (Math.random() - 0.5) * 3, y - h);
+    ctx.lineTo(x + (Math.random() - 0.5) * 3.5, y - h);
     ctx.stroke();
+  }
+
+  for (let i = 0; i < 95; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(148, 163, 184, 0.14)' : 'rgba(163, 230, 53, 0.12)';
+    ctx.beginPath();
+    ctx.arc(x, y, 1.2 + Math.random() * 1.4, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -293,6 +310,7 @@ export class ArenaRenderer {
   } | null = null;
 
   private camTarget = new THREE.Vector3(-62, 0, 62);
+  private desiredCamTarget = new THREE.Vector3(-62, 0, 62);
   private camZoom = 1.0;
   private targetZoom = 1.0;
   public cameraLocked = true;
@@ -319,6 +337,7 @@ export class ArenaRenderer {
 
   private latestSnapshot: GameSnapshot | null = null;
   private selfId = '';
+  private lastSnapshotTimeMs = performance.now();
 
   private champActors = new Map<
     string,
@@ -338,7 +357,7 @@ export class ArenaRenderer {
         height: number;
         elapsed: number;
         duration: number;
-        style: 'wolf_q' | 'wolf_r' | 'blooder_r' | 'frogy_w' | 'frogy_r' | 'slime_r';
+        style: 'wolf_q' | 'wolf_r' | 'blooder_r' | 'frogy_w' | 'frogy_r' | 'slime_r' | 'titan_e';
         impactColor: string;
         impactRadius: number;
       };
@@ -346,7 +365,15 @@ export class ArenaRenderer {
   >();
   private minionActors = new Map<
     string,
-    { actor: AnimatedActor; data: MinionState; bar: ProjectedBar; proxy: THREE.Mesh }
+    {
+      actor: AnimatedActor;
+      data: MinionState;
+      bar: ProjectedBar;
+      proxy: THREE.Mesh;
+      estVx: number;
+      estVz: number;
+      moveSpeedVisual: number;
+    }
   >();
   private towerMeshes = new Map<
     string,
@@ -354,9 +381,12 @@ export class ArenaRenderer {
   >();
   private monsterMeshes = new Map<
     string,
-    { group: THREE.Group; data: MonsterState; bar: ProjectedBar; proxy: THREE.Mesh }
+    { group: THREE.Group; data: MonsterState; bar: ProjectedBar; proxy: THREE.Mesh; estVx: number; estVz: number }
   >();
-  private projMeshes = new Map<string, { mesh: THREE.Mesh; data: ProjectileState }>();
+  private projMeshes = new Map<
+    string,
+    { mesh: THREE.Mesh; data: ProjectileState; estVx: number; estVz: number }
+  >();
 
   private vfxList: VFXItem[] = [];
   private floatingTexts: FloatingTextItem[] = [];
@@ -371,6 +401,8 @@ export class ArenaRenderer {
   private riverTex!: THREE.CanvasTexture;
   private riverFoamTex!: THREE.CanvasTexture;
   private dustPoints!: THREE.Points;
+  private animatedRunes: THREE.Mesh[] = [];
+  private animatedCrystals: { mesh: THREE.Object3D; baseY: number; speed: number }[] = [];
   private hoverReticle!: THREE.Mesh;
   private aimRangeRing!: THREE.Mesh;
   private aimCursorRing!: THREE.Mesh;
@@ -459,15 +491,15 @@ export class ArenaRenderer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.75));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#090e1a');
-    this.scene.fog = new THREE.FogExp2('#090e1a', 0.0038);
+    this.scene.fog = new THREE.FogExp2('#090e1a', 0.0036);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -489,29 +521,29 @@ export class ArenaRenderer {
   }
 
   private setupLighting() {
-    const hemi = new THREE.HemisphereLight('#a5d8ff', '#16241d', 0.82);
+    const hemi = new THREE.HemisphereLight('#a5d8ff', '#16241d', 0.85);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight('#fff0cc', 2.15);
+    const sun = new THREE.DirectionalLight('#fff0cc', 2.2);
     sun.position.set(-42, 74, 38);
     if (!this.isSoftwareGl) {
       sun.castShadow = true;
-      sun.shadow.mapSize.set(1024, 1024);
-      const d = 52;
+      sun.shadow.mapSize.set(2048, 2048);
+      const d = 54;
       sun.shadow.camera.left = -d;
       sun.shadow.camera.right = d;
       sun.shadow.camera.top = d;
       sun.shadow.camera.bottom = -d;
       sun.shadow.camera.near = 10;
       sun.shadow.camera.far = 190;
-      sun.shadow.bias = -0.0007;
+      sun.shadow.bias = -0.0005;
       sun.shadow.normalBias = 0.02;
     }
     this.sunLight = sun;
     this.scene.add(sun);
     this.scene.add(sun.target);
 
-    const rim = new THREE.DirectionalLight('#38bdf8', 0.6);
+    const rim = new THREE.DirectionalLight('#38bdf8', 0.65);
     rim.position.set(62, 44, -68);
     this.scene.add(rim);
   }
@@ -681,6 +713,7 @@ export class ArenaRenderer {
         new THREE.MeshBasicMaterial({ color: glowColor, transparent: true, opacity: 0.65, side: THREE.DoubleSide }),
       );
       centerRune.position.set(cx, 0.37, cz);
+      this.animatedRunes.push(goldRing, centerRune);
       this.scene.add(tier1, tier2, goldRing, centerRune);
 
       // 4 perimeter corner rune pylons
@@ -692,9 +725,10 @@ export class ArenaRenderer {
         pylon.position.set(px, 1.3, pz);
         const cap = new THREE.Mesh(
           new THREE.OctahedronGeometry(0.32, 0),
-          new THREE.MeshStandardMaterial({ color: glowColor, emissive: glowColor, emissiveIntensity: 1.3 }),
+          new THREE.MeshStandardMaterial({ color: glowColor, emissive: glowColor, emissiveIntensity: 1.35 }),
         );
         cap.position.set(px, 2.65, pz);
+        this.animatedCrystals.push({ mesh: cap, baseY: 2.65, speed: 1.8 });
         this.scene.add(pylon, cap);
       }
     };
@@ -785,6 +819,7 @@ export class ArenaRenderer {
         new THREE.MeshBasicMaterial({ color: '#c89b3c', transparent: true, opacity: 0.6, side: THREE.DoubleSide }),
       );
       innerRune.position.set(cx, 0.32, cz);
+      this.animatedRunes.push(outerRune, innerRune);
       this.scene.add(dais, innerFloor, outerRune, innerRune);
 
       // 4 Curved Rune Pillars framing the sanctuary away from river flow
@@ -802,6 +837,7 @@ export class ArenaRenderer {
           new THREE.MeshStandardMaterial({ color: glowColor, emissive: glowColor, emissiveIntensity: 1.45 }),
         );
         gem.position.set(px, 3.1, pz);
+        this.animatedCrystals.push({ mesh: gem, baseY: 3.1, speed: 2.0 });
         this.scene.add(pillar, gem);
       }
     };
@@ -868,9 +904,10 @@ export class ArenaRenderer {
         bowl.position.set(px, 3.35, pz);
         const orb = new THREE.Mesh(
           new THREE.OctahedronGeometry(0.45, 0),
-          new THREE.MeshStandardMaterial({ color: glowColor, emissive: glowColor, emissiveIntensity: 1.5 }),
+          new THREE.MeshStandardMaterial({ color: glowColor, emissive: glowColor, emissiveIntensity: 1.55 }),
         );
         orb.position.set(px, 4.1, pz);
+        this.animatedCrystals.push({ mesh: orb, baseY: 4.1, speed: 1.5 });
         this.scene.add(pillar, bowl, orb);
       }
     };
@@ -1075,8 +1112,70 @@ export class ArenaRenderer {
     riverCrystals.computeBoundingSphere();
     this.scene.add(rocks, riverCrystals);
 
+    // Ornate Hextech Lane Lantern Posts along Top, Mid & Bot lanes (InstancedMesh)
+    const lanternSpots: { x: number; z: number }[] = [
+      { x: -77.5, z: 32 }, { x: -77.5, z: -38 },
+      { x: -38, z: -77.5 }, { x: 32, z: -77.5 },
+      { x: -32, z: 77.5 }, { x: 38, z: 77.5 },
+      { x: 77.5, z: 38 }, { x: 77.5, z: -32 },
+      { x: -34, z: 22 }, { x: -22, z: 34 },
+      { x: 34, z: -22 }, { x: 22, z: -34 },
+    ];
+    const postGeo = new THREE.CylinderGeometry(0.2, 0.32, 2.6, 6);
+    postGeo.translate(0, 1.3, 0);
+    const postInst = new THREE.InstancedMesh(postGeo, darkSlateMat, lanternSpots.length);
+    const lanternGemGeo = new THREE.OctahedronGeometry(0.32, 0);
+    lanternGemGeo.translate(0, 2.95, 0);
+    const lanternGemMat = new THREE.MeshStandardMaterial({
+      color: '#fde047',
+      emissive: '#f59e0b',
+      emissiveIntensity: 1.6,
+      roughness: 0.2,
+    });
+    const lanternGems = new THREE.InstancedMesh(lanternGemGeo, lanternGemMat, lanternSpots.length);
+    lanternSpots.forEach((lp, idx) => {
+      dummy.position.set(lp.x, 0, lp.z);
+      dummy.scale.setScalar(1);
+      dummy.rotation.set(0, idx * 0.6, 0);
+      dummy.updateMatrix();
+      postInst.setMatrixAt(idx, dummy.matrix);
+      lanternGems.setMatrixAt(idx, dummy.matrix);
+    });
+    postInst.instanceMatrix.needsUpdate = true;
+    lanternGems.instanceMatrix.needsUpdate = true;
+    postInst.computeBoundingSphere();
+    lanternGems.computeBoundingSphere();
+    this.scene.add(postInst, lanternGems);
+
+    // 3D Tall Grass Tufts around Jungle Groves & Riverbanks (InstancedMesh)
+    const tuftSpots: { x: number; z: number; s: number }[] = [];
+    for (const b of brushPatches) {
+      tuftSpots.push({ x: b.x - 1.3, z: b.z + 1.1, s: 0.95 });
+      tuftSpots.push({ x: b.x + 1.4, z: b.z - 0.9, s: 0.85 });
+    }
+    for (const rc of rockCoords) {
+      tuftSpots.push({ x: rc.x - 1.1, z: rc.z + 0.9, s: 0.9 });
+    }
+    const tuftGeo = new THREE.ConeGeometry(0.32, 1.05, 5);
+    tuftGeo.translate(0, 0.52, 0);
+    const tuftMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88 });
+    const tufts = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftSpots.length);
+    tuftSpots.forEach((ts, idx) => {
+      dummy.position.set(ts.x, 0, ts.z);
+      dummy.scale.set(ts.s, ts.s * (0.85 + (idx % 3) * 0.2), ts.s);
+      dummy.rotation.set(0.08 * (idx % 2 === 0 ? 1 : -1), idx * 0.9, 0.06);
+      dummy.updateMatrix();
+      tufts.setMatrixAt(idx, dummy.matrix);
+      tint.setHSL(0.34 + (idx % 3) * 0.02, 0.58, 0.26 + (idx % 3) * 0.05);
+      tufts.setColorAt(idx, tint);
+    });
+    tufts.instanceMatrix.needsUpdate = true;
+    if (tufts.instanceColor) tufts.instanceColor.needsUpdate = true;
+    tufts.computeBoundingSphere();
+    this.scene.add(tufts);
+
     // Lightweight Arcane Dust Motes
-    const dustCount = 110;
+    const dustCount = 120;
     const dustPos = new Float32Array(dustCount * 3);
     for (let i = 0; i < dustCount; i++) {
       dustPos[i * 3] = (Math.random() - 0.5) * 180;
@@ -1122,9 +1221,8 @@ export class ArenaRenderer {
       _mouse.x = ((clientX - this.containerRect.left) / this.containerRect.width) * 2 - 1;
       _mouse.y = -((clientY - this.containerRect.top) / this.containerRect.height) * 2 + 1;
       _raycaster.setFromCamera(_mouse, this.camera);
-      const hit = new THREE.Vector3();
-      if (_raycaster.ray.intersectPlane(_groundPlane, hit)) {
-        return hit;
+      if (_raycaster.ray.intersectPlane(_groundPlane, _hitVec)) {
+        return _hitVec;
       }
       return null;
     };
@@ -1215,8 +1313,8 @@ export class ArenaRenderer {
         const dx = e.clientX - this.lastPanPos.x;
         const dy = e.clientY - this.lastPanPos.y;
         this.lastPanPos = { x: e.clientX, y: e.clientY };
-        this.camTarget.x -= dx * 0.08 * this.camZoom;
-        this.camTarget.z -= dy * 0.08 * this.camZoom;
+        this.desiredCamTarget.x -= dx * 0.08 * this.camZoom;
+        this.desiredCamTarget.z -= dy * 0.08 * this.camZoom;
         return;
       }
 
@@ -1288,7 +1386,7 @@ export class ArenaRenderer {
       if (e.code === 'Space') {
         const self = this.champActors.get(this.selfId);
         if (self) {
-          this.camTarget.set(this.predSelf.x, 0, this.predSelf.z);
+          this.desiredCamTarget.set(this.predSelf.x, 0, this.predSelf.z);
         }
       } else if (e.code === 'KeyA' && !e.repeat) {
         this.spawnClickMarker(this.mouseWorld.x, this.mouseWorld.z, '#f43f5e');
@@ -1334,7 +1432,7 @@ export class ArenaRenderer {
   private cleanupListeners: () => void = () => {};
 
   public centerCameraOn(x: number, z: number) {
-    this.camTarget.set(x, 0, z);
+    this.desiredCamTarget.set(x, 0, z);
   }
 
   public setMinimapMoveTarget(x: number, z: number) {
@@ -1349,6 +1447,10 @@ export class ArenaRenderer {
   }
 
   public applySnapshot(snap: GameSnapshot, selfId: string) {
+    const nowMs = performance.now();
+    const snapDt = Math.max(0.016, Math.min(0.15, (nowMs - this.lastSnapshotTimeMs) / 1000));
+    this.lastSnapshotTimeMs = nowMs;
+
     this.latestSnapshot = snap;
     this.selfId = selfId;
 
@@ -1363,22 +1465,19 @@ export class ArenaRenderer {
         this.predSelf.x = selfChamp.x;
         this.predSelf.z = selfChamp.z;
         this.predSelf.rotY = selfChamp.rotY;
+        this.camTarget.set(selfChamp.x, 0, selfChamp.z);
+        this.desiredCamTarget.set(selfChamp.x, 0, selfChamp.z);
       } else if (activeSelfLeap && selfChamp.alive) {
-        // Keep predicted position synchronized with active parabolic leap animation
         this.predSelf.moving = false;
       } else if (
         !selfChamp.alive ||
         selfChamp.stunTimer > 0 ||
-        Math.hypot(this.predSelf.x - selfChamp.x, this.predSelf.z - selfChamp.z) > 9.5
+        Math.hypot(this.predSelf.x - selfChamp.x, this.predSelf.z - selfChamp.z) > 9.0
       ) {
-        // Hard snap on death, respawn, dash, or recall
+        // Hard snap only on death, respawn, stun lock, flash, or recall
         this.predSelf.x = selfChamp.x;
         this.predSelf.z = selfChamp.z;
         this.predSelf.moving = false;
-      } else if (!this.predSelf.moving) {
-        // When idle/attacking, follow server smoothly
-        this.predSelf.x = THREE.MathUtils.lerp(this.predSelf.x, selfChamp.x, 0.35);
-        this.predSelf.z = THREE.MathUtils.lerp(this.predSelf.z, selfChamp.z, 0.35);
       }
     }
 
@@ -1482,9 +1581,11 @@ export class ArenaRenderer {
           m.kind === 'mega' ? '#fbbf24' : m.team === 'blue' ? '#38bdf8' : '#f43f5e',
           m.kind === 'mega' ? 56 : 36,
         );
-        entry = { actor, data: m, bar, proxy };
+        entry = { actor, data: m, bar, proxy, estVx: 0, estVz: 0, moveSpeedVisual: 0 };
         this.minionActors.set(m.id, entry);
       } else {
+        entry.estVx = (m.x - entry.data.x) / snapDt;
+        entry.estVz = (m.z - entry.data.z) / snapDt;
         entry.data = m;
       }
       if (m.team !== selfTeam) {
@@ -1565,9 +1666,11 @@ export class ArenaRenderer {
         this.scene.add(group);
 
         const bar = this.createSimpleBar(mon.isDragon ? '#fb923c' : '#a3e635', isBig ? 86 : 62);
-        entry = { group, data: mon, bar, proxy };
+        entry = { group, data: mon, bar, proxy, estVx: 0, estVz: 0 };
         this.monsterMeshes.set(mon.id, entry);
       } else {
+        entry.estVx = (mon.x - entry.data.x) / snapDt;
+        entry.estVz = (mon.z - entry.data.z) / snapDt;
         entry.data = mon;
       }
       entry.group.visible = mon.alive;
@@ -1599,10 +1702,21 @@ export class ArenaRenderer {
         const mat = this.getProjectileMat(p.color);
         const mesh = new THREE.Mesh(geo, mat);
         mesh.position.set(p.x, 1.35, p.z);
+        mesh.rotation.y = Math.atan2(p.tx - p.x, p.tz - p.z);
         this.scene.add(mesh);
-        entry = { mesh, data: p };
+        const dx = p.tx - p.x;
+        const dz = p.tz - p.z;
+        const d = Math.max(0.01, Math.hypot(dx, dz));
+        const initSpeed = p.kind === 'tower_shot' ? 28 : 36;
+        entry = { mesh, data: p, estVx: (dx / d) * initSpeed, estVz: (dz / d) * initSpeed };
         this.projMeshes.set(p.id, entry);
       } else {
+        const vx = (p.x - entry.data.x) / snapDt;
+        const vz = (p.z - entry.data.z) / snapDt;
+        if (Math.hypot(vx, vz) > 1.0) {
+          entry.estVx = THREE.MathUtils.lerp(entry.estVx, vx, 0.7);
+          entry.estVz = THREE.MathUtils.lerp(entry.estVz, vz, 0.7);
+        }
         entry.data = p;
       }
     }
@@ -1694,7 +1808,9 @@ export class ArenaRenderer {
                   ? { height: 4.8, duration: 0.42 }
                   : style === 'blooder_r'
                     ? { height: 1.5, duration: 0.26 }
-                    : { height: 2.3, duration: 0.28 };
+                    : style === 'titan_e'
+                      ? { height: 1.65, duration: 0.24 }
+                      : { height: 2.3, duration: 0.28 };
         if (actorEntry) {
           actorEntry.leap = {
             startX: ev.x,
@@ -1716,7 +1832,7 @@ export class ArenaRenderer {
           this.predSelf.moving = false;
         }
         this.spawnRingVfx(ev.x, ev.z, col, 1.9, 0.28);
-        if (style === 'blooder_r' || style === 'wolf_q' || style === 'wolf_r') {
+        if (style === 'blooder_r' || style === 'wolf_q' || style === 'wolf_r' || style === 'titan_e') {
           this.spawnDashTrailVfx(ev.x, ev.z, ev.tx, ev.tz, col);
         }
       } else if (ev.vfxKind === 'slime_jump') {
@@ -2210,15 +2326,22 @@ export class ArenaRenderer {
     if (this.dustPoints) {
       this.dustPoints.rotation.y = elapsed * 0.015;
     }
+    for (let i = 0; i < this.animatedRunes.length; i++) {
+      this.animatedRunes[i].rotation.z += dt * (i % 2 === 0 ? 0.22 : -0.34);
+    }
+    for (let i = 0; i < this.animatedCrystals.length; i++) {
+      const ac = this.animatedCrystals[i];
+      ac.mesh.rotation.y += dt * ac.speed;
+      ac.mesh.position.y = ac.baseY + Math.sin(elapsed * 2.2 + i) * 0.16;
+    }
 
-    this.camZoom = THREE.MathUtils.damp(this.camZoom, this.targetZoom, 12, dt);
+    this.camZoom = THREE.MathUtils.damp(this.camZoom, this.targetZoom, 14, dt);
 
     // Advance instant local prediction + 60fps chase extrapolation for own champion
     const selfEntry = this.champActors.get(this.selfId);
     let selfMovingLocally = false;
     if (selfEntry && selfEntry.data.alive && selfEntry.data.stunTimer <= 0) {
       if (selfEntry.data.championId === 'slime' && selfEntry.data.slimeWTimer > 0) {
-        // Continuous 60fps roll in the direction of the mouse cursor without clicking
         const dx = this.mouseWorld.x - this.predSelf.x;
         const dz = this.mouseWorld.z - this.predSelf.z;
         if (Math.hypot(dx, dz) > 0.2) {
@@ -2237,17 +2360,15 @@ export class ArenaRenderer {
           MAP_HALF_SIZE - 4,
         );
         selfMovingLocally = true;
-        const expectedX = selfEntry.data.x;
-        const expectedZ = selfEntry.data.z;
-        if (Math.hypot(this.predSelf.x - expectedX, this.predSelf.z - expectedZ) > 1.8) {
-          this.predSelf.x = THREE.MathUtils.damp(this.predSelf.x, expectedX, 3.5, dt);
-          this.predSelf.z = THREE.MathUtils.damp(this.predSelf.z, expectedZ, 3.5, dt);
-        }
+        const err = Math.hypot(this.predSelf.x - selfEntry.data.x, this.predSelf.z - selfEntry.data.z);
+        const corrLambda = err > 1.8 ? 8.5 : 2.5;
+        this.predSelf.x = THREE.MathUtils.damp(this.predSelf.x, selfEntry.data.x, corrLambda, dt);
+        this.predSelf.z = THREE.MathUtils.damp(this.predSelf.z, selfEntry.data.z, corrLambda, dt);
       } else if (this.predSelf.moving) {
         const dx = this.predSelf.targetX - this.predSelf.x;
         const dz = this.predSelf.targetZ - this.predSelf.z;
         const d = Math.hypot(dx, dz);
-        if (d <= 0.4) {
+        if (d <= 0.35) {
           this.predSelf.moving = false;
         } else {
           const step = Math.min(d, selfEntry.data.moveSpeed * dt);
@@ -2255,26 +2376,29 @@ export class ArenaRenderer {
           this.predSelf.z += (dz / d) * step;
           selfMovingLocally = true;
         }
-        // Compensate ~80ms one-way server latency before applying gentle drift correction
-        const expectedX = selfEntry.data.x + selfEntry.data.vx * 0.08;
-        const expectedZ = selfEntry.data.z + selfEntry.data.vz * 0.08;
-        if (Math.hypot(this.predSelf.x - expectedX, this.predSelf.z - expectedZ) > 1.6) {
-          this.predSelf.x = THREE.MathUtils.damp(this.predSelf.x, expectedX, 2.5, dt);
-          this.predSelf.z = THREE.MathUtils.damp(this.predSelf.z, expectedZ, 2.5, dt);
-        }
+        const expectedX = selfEntry.data.x + selfEntry.data.vx * 0.045;
+        const expectedZ = selfEntry.data.z + selfEntry.data.vz * 0.045;
+        const err = Math.hypot(this.predSelf.x - expectedX, this.predSelf.z - expectedZ);
+        const corrLambda = err > 1.8 ? 9.0 : 3.0;
+        this.predSelf.x = THREE.MathUtils.damp(this.predSelf.x, expectedX, corrLambda, dt);
+        this.predSelf.z = THREE.MathUtils.damp(this.predSelf.z, expectedZ, corrLambda, dt);
       } else {
-        // When chasing on left-click or stopping, damp at full 60fps toward extrapolated server state
-        const targetX = selfEntry.data.x + selfEntry.data.vx * 0.028;
-        const targetZ = selfEntry.data.z + selfEntry.data.vz * 0.028;
-        this.predSelf.x = THREE.MathUtils.damp(this.predSelf.x, targetX, 22, dt);
-        this.predSelf.z = THREE.MathUtils.damp(this.predSelf.z, targetZ, 22, dt);
+        const targetX = selfEntry.data.x + selfEntry.data.vx * 0.032;
+        const targetZ = selfEntry.data.z + selfEntry.data.vz * 0.032;
+        this.predSelf.x = THREE.MathUtils.damp(this.predSelf.x, targetX, 24, dt);
+        this.predSelf.z = THREE.MathUtils.damp(this.predSelf.z, targetZ, 24, dt);
       }
+    }
+
+    if (this.aimRangeRing.visible && selfEntry) {
+      this.aimRangeRing.position.set(this.predSelf.x, 0.16, this.predSelf.z);
     }
 
     // Camera follow, free pan, or Nexus explosion cinematic focus
     if (this.nexusExplosion) {
       const nex = this.nexusExplosion;
       nex.age += dt;
+      this.desiredCamTarget.set(nex.x, 0, nex.z);
       this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, nex.x, 9, dt);
       this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, nex.z, 9, dt);
 
@@ -2318,18 +2442,23 @@ export class ArenaRenderer {
         }
       }
     } else if (!this.cameraLocked) {
-      const panSpeed = 48 * dt;
-      if (this.keysDown.has('ArrowUp')) this.camTarget.z -= panSpeed;
-      if (this.keysDown.has('ArrowDown')) this.camTarget.z += panSpeed;
-      if (this.keysDown.has('ArrowLeft')) this.camTarget.x -= panSpeed;
-      if (this.keysDown.has('ArrowRight')) this.camTarget.x += panSpeed;
-      if (this.mouseScreen.x < 0.025) this.camTarget.x -= panSpeed * 0.85;
-      else if (this.mouseScreen.x > 0.975) this.camTarget.x += panSpeed * 0.85;
-      if (this.mouseScreen.y < 0.025) this.camTarget.z -= panSpeed * 0.85;
-      else if (this.mouseScreen.y > 0.975) this.camTarget.z += panSpeed * 0.85;
+      const panSpeed = 52 * dt;
+      if (this.keysDown.has('ArrowUp')) this.desiredCamTarget.z -= panSpeed;
+      if (this.keysDown.has('ArrowDown')) this.desiredCamTarget.z += panSpeed;
+      if (this.keysDown.has('ArrowLeft')) this.desiredCamTarget.x -= panSpeed;
+      if (this.keysDown.has('ArrowRight')) this.desiredCamTarget.x += panSpeed;
+      if (this.mouseScreen.x < 0.025) this.desiredCamTarget.x -= panSpeed * 0.85;
+      else if (this.mouseScreen.x > 0.975) this.desiredCamTarget.x += panSpeed * 0.85;
+      if (this.mouseScreen.y < 0.025) this.desiredCamTarget.z -= panSpeed * 0.85;
+      else if (this.mouseScreen.y > 0.975) this.desiredCamTarget.z += panSpeed * 0.85;
+      this.desiredCamTarget.x = THREE.MathUtils.clamp(this.desiredCamTarget.x, -MAP_HALF_SIZE, MAP_HALF_SIZE);
+      this.desiredCamTarget.z = THREE.MathUtils.clamp(this.desiredCamTarget.z, -MAP_HALF_SIZE, MAP_HALF_SIZE);
+      this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, this.desiredCamTarget.x, 22, dt);
+      this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, this.desiredCamTarget.z, 22, dt);
     } else if (selfEntry) {
-      this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, this.predSelf.x, 16, dt);
-      this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, this.predSelf.z, 16, dt);
+      this.desiredCamTarget.set(this.predSelf.x, 0, this.predSelf.z);
+      this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, this.desiredCamTarget.x, 18, dt);
+      this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, this.desiredCamTarget.z, 18, dt);
     }
 
     this.camTarget.x = THREE.MathUtils.clamp(this.camTarget.x, -MAP_HALF_SIZE, MAP_HALF_SIZE);
@@ -2351,9 +2480,9 @@ export class ArenaRenderer {
     this.camera.position.set(this.camTarget.x + shakeX, camOffsetY + shakeY, this.camTarget.z + camOffsetZ);
     this.camera.lookAt(this.camTarget.x, 0.6, this.camTarget.z);
 
-    // Texel-snapped camera-locked directional shadow frustum (4x sharper shadows, zero shimmer)
+    // Texel-snapped camera-locked directional shadow frustum (shimmer-free soft shadows)
     if (this.sunLight && !this.isSoftwareGl) {
-      const texel = (52 * 2) / 1024;
+      const texel = (54 * 2) / 2048;
       const sx = Math.round(this.camTarget.x / texel) * texel;
       const sz = Math.round(this.camTarget.z / texel) * texel;
       this.sunLight.target.position.set(sx, 0, sz);
@@ -2452,24 +2581,35 @@ export class ArenaRenderer {
       if (isMoving && data.alive && !data.recalling) {
         const stride = Math.sin(elapsed * 14);
         actor.body.position.y = Math.abs(stride) * 0.12;
-        actor.leftLeg.rotation.x = stride * 0.65;
-        actor.rightLeg.rotation.x = -stride * 0.65;
+        actor.leftLeg.rotation.x = stride * 0.68;
+        actor.rightLeg.rotation.x = -stride * 0.68;
         if (data.attackAnimTimer <= 0 && data.castAnimTimer <= 0 && entry.specialTimer <= 0) {
-          actor.offArm.rotation.x = stride * 0.4;
+          actor.offArm.rotation.x = stride * 0.42;
         }
+        if (actor.tailMesh) actor.tailMesh.rotation.y = Math.sin(elapsed * 12) * 0.35;
+        if (actor.capeMesh) actor.capeMesh.rotation.x = 0.28 + Math.abs(stride) * 0.16;
       } else if (!entry.leap) {
         actor.body.position.y = Math.sin(elapsed * 2.5) * 0.03;
         actor.leftLeg.rotation.x = THREE.MathUtils.damp(actor.leftLeg.rotation.x, 0, 14, dt);
         actor.rightLeg.rotation.x = THREE.MathUtils.damp(actor.rightLeg.rotation.x, 0, 14, dt);
+        if (actor.tailMesh) actor.tailMesh.rotation.y = Math.sin(elapsed * 3.5) * 0.12;
+        if (actor.capeMesh) actor.capeMesh.rotation.x = THREE.MathUtils.damp(actor.capeMesh.rotation.x, 0.22, 10, dt);
       }
 
       // Reset body lunge/twist defaults smoothly unless actively animated below
       let bodyZ = 0;
       let bodyRotY = 0;
-      let bodyRotX = 0;
+      let bodyRotX = isMoving && data.championId !== 'slime' ? 0.09 : 0;
       let sx = actor.baseScale;
       let sy = actor.baseScale;
       let sz = actor.baseScale;
+
+      if (data.championId === 'slime' && !entry.leap && data.slimeWTimer <= 0 && data.attackAnimTimer <= 0) {
+        const squish = isMoving ? Math.sin(elapsed * 14) * 0.1 : Math.sin(elapsed * 3.2) * 0.04;
+        sx = actor.baseScale * (1 + squish);
+        sy = actor.baseScale * (1 - squish * 1.15);
+        sz = actor.baseScale * (1 + squish);
+      }
 
       if (entry.leap && data.alive) {
         const p = Math.min(1, entry.leap.elapsed / entry.leap.duration);
@@ -2519,6 +2659,14 @@ export class ArenaRenderer {
           actor.offArm.rotation.x = 0.95 * arc;
           actor.leftLeg.rotation.x = arc * 0.75;
           actor.rightLeg.rotation.x = -arc * 0.4;
+        } else if (style === 'titan_e') {
+          bodyRotX = 0.42 * arc;
+          bodyZ = arc * 0.4;
+          actor.offArm.rotation.x = -1.35 * arc;
+          actor.offArm.rotation.z = 0.45 * arc;
+          actor.weaponArm.rotation.x = -1.65 + p * 2.4;
+          actor.leftLeg.rotation.x = arc * 0.6;
+          actor.rightLeg.rotation.x = -arc * 0.5;
         } else if (style === 'slime_r') {
           if (p > 0.84) {
             sx = actor.baseScale * 1.52;
@@ -2532,7 +2680,7 @@ export class ArenaRenderer {
         }
 
         if (p >= 1) {
-          const isBigImpact = style === 'wolf_r' || style === 'frogy_r' || style === 'slime_r';
+          const isBigImpact = style === 'wolf_r' || style === 'frogy_r' || style === 'slime_r' || style === 'titan_e';
           if (isBigImpact) {
             this.spawnBurstVfx(entry.leap.endX, entry.leap.endZ, entry.leap.impactColor, entry.leap.impactRadius);
           } else {
@@ -2609,7 +2757,7 @@ export class ArenaRenderer {
 
       actor.body.position.z = THREE.MathUtils.damp(actor.body.position.z, bodyZ, 22, dt);
       actor.body.rotation.y = THREE.MathUtils.damp(actor.body.rotation.y, bodyRotY, 22, dt);
-      actor.body.rotation.x = bodyRotX !== 0 ? bodyRotX : THREE.MathUtils.damp(actor.body.rotation.x, 0, 16, dt);
+      actor.body.rotation.x = bodyRotX !== 0 ? THREE.MathUtils.damp(actor.body.rotation.x, bodyRotX, 18, dt) : THREE.MathUtils.damp(actor.body.rotation.x, 0, 16, dt);
       actor.body.scale.set(
         THREE.MathUtils.damp(actor.body.scale.x, sx, 18, dt),
         THREE.MathUtils.damp(actor.body.scale.y, sy, 18, dt),
@@ -2661,11 +2809,24 @@ export class ArenaRenderer {
 
     for (const entry of this.minionActors.values()) {
       const { actor, data, bar } = entry;
-      actor.root.position.x = THREE.MathUtils.damp(actor.root.position.x, data.x, 22, dt);
-      actor.root.position.z = THREE.MathUtils.damp(actor.root.position.z, data.z, 22, dt);
+      const targetX = data.x + entry.estVx * 0.025;
+      const targetZ = data.z + entry.estVz * 0.025;
+      const prevRx = actor.root.position.x;
+      const prevRz = actor.root.position.z;
+      actor.root.position.x = THREE.MathUtils.damp(prevRx, targetX, 24, dt);
+      actor.root.position.z = THREE.MathUtils.damp(prevRz, targetZ, 24, dt);
       actor.root.rotation.y = dampAngle(actor.root.rotation.y, data.rotY, 20, dt);
-      actor.body.position.y = Math.abs(Math.sin(elapsed * 10 + actor.root.position.x)) * 0.07;
-      actor.weaponArm.rotation.x = data.attackAnimTimer > 0 ? -0.9 : 0;
+
+      const instSpd = Math.hypot(actor.root.position.x - prevRx, actor.root.position.z - prevRz) / dt;
+      entry.moveSpeedVisual = THREE.MathUtils.damp(entry.moveSpeedVisual, instSpd, 14, dt);
+      if (entry.moveSpeedVisual > 0.65) {
+        actor.body.position.y = Math.abs(Math.sin(elapsed * 11 + actor.root.position.x * 0.5)) * 0.075;
+      } else {
+        actor.body.position.y = THREE.MathUtils.damp(actor.body.position.y, 0, 14, dt);
+      }
+
+      const targetArmX = data.attackAnimTimer > 0 ? -0.95 : 0;
+      actor.weaponArm.rotation.x = THREE.MathUtils.damp(actor.weaponArm.rotation.x, targetArmX, 22, dt);
       const hpPct = Math.round(Math.max(0, Math.min(100, (data.hp / Math.max(1, data.maxHp)) * 100)));
       if (bar.lastHpPct !== hpPct) {
         bar.lastHpPct = hpPct;
@@ -2691,8 +2852,10 @@ export class ArenaRenderer {
     }
 
     for (const entry of this.monsterMeshes.values()) {
-      entry.group.position.x = THREE.MathUtils.damp(entry.group.position.x, entry.data.x, 18, dt);
-      entry.group.position.z = THREE.MathUtils.damp(entry.group.position.z, entry.data.z, 18, dt);
+      const targetX = entry.data.x + entry.estVx * 0.024;
+      const targetZ = entry.data.z + entry.estVz * 0.024;
+      entry.group.position.x = THREE.MathUtils.damp(entry.group.position.x, targetX, 20, dt);
+      entry.group.position.z = THREE.MathUtils.damp(entry.group.position.z, targetZ, 20, dt);
       entry.group.rotation.y = dampAngle(entry.group.rotation.y, entry.data.rotY, 18, dt);
       const hpPct = Math.round(Math.max(0, Math.min(100, (entry.data.hp / Math.max(1, entry.data.maxHp)) * 100)));
       if (barUpdateNeeded(entry.bar, hpPct)) {
@@ -2702,8 +2865,10 @@ export class ArenaRenderer {
     }
 
     for (const entry of this.projMeshes.values()) {
-      entry.mesh.position.x = THREE.MathUtils.damp(entry.mesh.position.x, entry.data.x, 30, dt);
-      entry.mesh.position.z = THREE.MathUtils.damp(entry.mesh.position.z, entry.data.z, 30, dt);
+      entry.mesh.position.x += entry.estVx * dt;
+      entry.mesh.position.z += entry.estVz * dt;
+      entry.mesh.position.x = THREE.MathUtils.damp(entry.mesh.position.x, entry.data.x + entry.estVx * 0.025, 22, dt);
+      entry.mesh.position.z = THREE.MathUtils.damp(entry.mesh.position.z, entry.data.z + entry.estVz * 0.025, 22, dt);
       entry.mesh.rotation.y = Math.atan2(entry.data.tx - entry.data.x, entry.data.tz - entry.data.z);
     }
 

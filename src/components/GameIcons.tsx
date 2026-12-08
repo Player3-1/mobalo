@@ -10,13 +10,20 @@ export const ChampionCrestIcon: React.FC<{
   return (
     <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
       <defs>
-        <radialGradient id={`bg_${championId}`} cx="50%" cy="35%" r="65%">
-          <stop offset="0%" stopColor={c.primaryColor} stopOpacity="0.95" />
+        <radialGradient id={`bg_${championId}`} cx="50%" cy="32%" r="68%">
+          <stop offset="0%" stopColor={c.accentColor} stopOpacity="0.34" />
+          <stop offset="38%" stopColor={c.primaryColor} stopOpacity="0.96" />
           <stop offset="100%" stopColor={c.secondaryColor} stopOpacity="1" />
         </radialGradient>
+        <linearGradient id={`rim_${championId}`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#f0e6d2" />
+          <stop offset="50%" stopColor="#c89b3c" />
+          <stop offset="100%" stopColor="#785a28" />
+        </linearGradient>
       </defs>
-      <circle cx="32" cy="32" r="29" fill={`url(#bg_${championId})`} stroke="#c89b3c" strokeWidth="2.5" />
-      <circle cx="32" cy="32" r="24" fill="none" stroke="rgba(255,255,255,0.16)" strokeWidth="1" />
+      <circle cx="32" cy="32" r="30" fill="#07162a" />
+      <circle cx="32" cy="32" r="28.5" fill={`url(#bg_${championId})`} stroke={`url(#rim_${championId})`} strokeWidth="2.6" />
+      <circle cx="32" cy="32" r="24" fill="none" stroke="rgba(240,230,210,0.24)" strokeWidth="1" />
 
       {championId === 'wolf' && (
         <g fill={c.accentColor} stroke="#0f172a" strokeWidth="1.4" strokeLinejoin="round">

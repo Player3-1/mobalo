@@ -823,11 +823,6 @@ export class GameRoom {
     if (c.titanWTimer > 0) {
       damageReductionPct += c.titanWReductionPct;
     }
-    if (c.titanETimer > 0) {
-      damageReductionPct += 0.25;
-      thornsPct += 0.1;
-      moveSpeed *= 0.75; // Titan E slows self by 25%
-    }
     if (c.superShieldTimer > 0) {
       damageReductionPct += 0.5;
     }
@@ -1851,15 +1846,18 @@ export class GameRoom {
     // ==================== TITAN ====================
     if (c.championId === 'titan') {
       if (slot === 'Q') {
-        const shieldAmt = Math.round(c.maxHp * (0.2 + 0.04 * (rank - 1)));
+        const shieldAmt = Math.round(c.maxHp * (0.15 + 0.03 * (rank - 1)));
         c.shield += shieldAmt;
-        c.shieldTimer = 6.0;
-        this.emitEvent({ type: 'vfx', vfxKind: 'shield', x: c.x, z: c.z, color: ab.color, radius: 3.2 });
+        c.shieldTimer = 4.0;
+        const dmg = 75 * (1 + 0.15 * (rank - 1));
+        this.emitEvent({ type: 'vfx', vfxKind: 'shield', x: c.x, z: c.z, color: ab.color, radius: ab.radius });
+        this.emitEvent({ type: 'vfx', vfxKind: 'ring', x: c.x, z: c.z, color: ab.color, radius: ab.radius });
+        this.dealAoESpellDamage(c, c.x, c.z, ab.radius, dmg, ab.color, {});
         return true;
       }
       if (slot === 'W') {
-        const dur = 4.0 + 0.2 * (rank - 1);
-        const redPct = 0.25 + 0.02 * (rank - 1);
+        const dur = 3.5 + 0.2 * (rank - 1);
+        const redPct = 0.2 + 0.02 * (rank - 1);
         for (const ally of this.champions.values()) {
           if (ally.team === c.team && ally.alive && dist(c.x, c.z, ally.x, ally.z) <= ab.radius) {
             ally.titanWTimer = dur;
@@ -1871,15 +1869,49 @@ export class GameRoom {
         return true;
       }
       if (slot === 'E') {
-        c.titanERank = rank;
-        c.titanETimer = 3.0;
-        this.recomputeStats(c, true);
-        this.emitEvent({ type: 'vfx', vfxKind: 'ring', x: c.x, z: c.z, color: ab.color, radius: ab.radius });
+        const oldX = c.x;
+        const oldZ = c.z;
+        const d = Math.min(ab.range, Math.max(1.5, dist(c.x, c.z, tx, tz)));
+        const nx = clampArena(c.x + Math.sin(ang) * d);
+        const nz = clampArena(c.z + Math.cos(ang) * d);
+        c.x = nx;
+        c.z = nz;
+        c.moveTarget = null;
+        const dmg = 90 * (1 + 0.15 * (rank - 1));
+        const stunDur = 1.1 + 0.1 * (rank - 1);
+        this.emitEvent({
+          type: 'vfx',
+          vfxKind: 'leap',
+          leapStyle: 'titan_e',
+          x: oldX,
+          z: oldZ,
+          tx: nx,
+          tz: nz,
+          color: ab.color,
+          radius: ab.radius,
+          targetPlayerId: c.id,
+        });
+        this.dealAoESpellDamage(c, nx, nz, ab.radius, dmg, ab.color, { stunDuration: stunDur });
         return true;
       }
       if (slot === 'R') {
-        c.titanBlockCharges = rank; // 1 hit at Lv1, 2 at Lv2, 3 at Lv3
-        this.emitEvent({ type: 'vfx', vfxKind: 'shield', x: c.x, z: c.z, color: ab.color, radius: 3.4 });
+        c.titanBlockCharges = rank >= 3 ? 2 : 1;
+        const healAmt = Math.round(c.maxHp * (0.1 + 0.02 * (rank - 1)));
+        const prevHp = c.hp;
+        c.hp = Math.min(c.maxHp, c.hp + healAmt);
+        const gained = Math.round(c.hp - prevHp);
+        if (gained >= 1) {
+          this.emitEvent({ type: 'damage', x: c.x, z: c.z, amount: gained, isHeal: true });
+        }
+        this.emitEvent({ type: 'vfx', vfxKind: 'shield', x: c.x, z: c.z, color: ab.color, radius: ab.radius });
+        this.emitEvent({ type: 'vfx', vfxKind: 'ring', x: c.x, z: c.z, color: ab.color, radius: ab.radius });
+        for (const enemy of this.champions.values()) {
+          if (enemy.team !== c.team && enemy.alive && dist(c.x, c.z, enemy.x, enemy.z) <= ab.radius) {
+            enemy.slowTimer = Math.max(enemy.slowTimer, 2.0);
+            enemy.slowAmount = Math.max(enemy.slowAmount, 0.35);
+            this.recomputeStats(enemy, true);
+          }
+        }
         return true;
       }
     }
@@ -2523,19 +2555,7 @@ export class GameRoom {
       if (c.titanWTimer <= 0) needRecompute = true;
     }
     if (c.titanETimer > 0) {
-      c.titanETimer = Math.max(0, c.titanETimer - dt);
-      if (c.titanETimer <= 0) {
-        needRecompute = true;
-        // Titan E duration ended -> taunt and freeze nearby enemies for 1s!
-        this.emitEvent({ type: 'vfx', vfxKind: 'burst', x: c.x, z: c.z, color: '#fb923c', radius: 6.5 });
-        for (const enemy of this.champions.values()) {
-          if (enemy.team !== c.team && enemy.alive && dist(c.x, c.z, enemy.x, enemy.z) <= 6.5) {
-            enemy.stunTimer = Math.max(enemy.stunTimer, 1.0);
-            enemy.targetEntityId = c.id;
-            enemy.moveTarget = null;
-          }
-        }
-      }
+      c.titanETimer = 0;
     }
     if (c.rageTimer > 0) {
       c.rageTimer = Math.max(0, c.rageTimer - dt);
@@ -4007,10 +4027,10 @@ export class GameRoom {
           else if (!isEasy && canCast('R', abs.R.range) && bestEnemy.hp < bestEnemy.maxHp * 0.92) this.castAbility(bot, 'R', aimX, aimZ);
           else if (canCast('W', abs.W.range) && bestEnemyDist > 7.5) this.castAbility(bot, 'W', aimX, aimZ);
         } else if (bot.championId === 'titan') {
-          if (canCast('Q', 11) && hpRatio < 0.85) this.castAbility(bot, 'Q', bot.x, bot.z);
-          else if (canCast('W', 10)) this.castAbility(bot, 'W', bot.x, bot.z);
-          else if (!isEasy && canCast('R', 9)) this.castAbility(bot, 'R', bot.x, bot.z);
-          else if (canCast('E', abs.E.radius)) this.castAbility(bot, 'E', bot.x, bot.z);
+          if (canCast('E', abs.E.range)) this.castAbility(bot, 'E', aimX, aimZ);
+          else if (canCast('Q', 5.2)) this.castAbility(bot, 'Q', bot.x, bot.z);
+          else if (canCast('W', 8.5)) this.castAbility(bot, 'W', bot.x, bot.z);
+          else if (!isEasy && canCast('R', 7.5) && hpRatio < 0.72) this.castAbility(bot, 'R', bot.x, bot.z);
         } else if (bot.championId === 'wizard') {
           if (canCast('W', 14)) this.castAbility(bot, 'W', aimX, aimZ);
           else if (!isEasy && canCast('R', abs.R.range) && bestEnemy.hp < bestEnemy.maxHp * 0.9) this.castAbility(bot, 'R', aimX, aimZ);

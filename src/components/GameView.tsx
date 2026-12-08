@@ -533,12 +533,12 @@ export const GameView: React.FC<GameViewProps> = ({
         <div className="absolute top-14 right-3 z-20 flex flex-col items-end gap-1.5 pointer-events-none max-w-[270px]">
           {self.dragonBuff && (
             <div
-              className={`px-3 py-1.5 rounded-md border text-[11px] font-semibold shadow-lg backdrop-blur-sm ${
+              className={`px-3 py-1.5 rounded-md border text-[11px] font-semibold shadow-lg ${
                 self.dragonBuff === 'fire'
-                  ? 'bg-red-950/90 border-red-400/75 text-red-100'
+                  ? 'bg-red-950/95 border-red-400/75 text-red-100'
                   : self.dragonBuff === 'ice'
-                    ? 'bg-sky-950/90 border-sky-400/75 text-sky-100'
-                    : 'bg-purple-950/90 border-purple-400/75 text-purple-100'
+                    ? 'bg-sky-950/95 border-sky-400/75 text-sky-100'
+                    : 'bg-purple-950/95 border-purple-400/75 text-purple-100'
               }`}
             >
               {self.dragonBuff === 'fire'
@@ -552,7 +552,7 @@ export const GameView: React.FC<GameViewProps> = ({
           {self.mobBuffs.map((mb) => (
             <div
               key={mb}
-              className="px-2.5 py-1 rounded-md bg-emerald-950/90 border border-emerald-400/55 text-emerald-100 text-[11px] font-semibold shadow"
+              className="px-2.5 py-1 rounded-md bg-emerald-950/95 border border-emerald-400/55 text-emerald-100 text-[11px] font-semibold shadow"
             >
               {mb === 'frog'
                 ? 'Kurbağa · +%5 Dayanıklılık'
@@ -564,37 +564,32 @@ export const GameView: React.FC<GameViewProps> = ({
             </div>
           ))}
           {self.rageTimer > 0 && (
-            <div className="px-2.5 py-1 rounded-md bg-rose-950/90 border border-rose-400/65 text-rose-100 text-[11px] font-semibold font-mono-nums shadow">
+            <div className="px-2.5 py-1 rounded-md bg-rose-950/95 border border-rose-400/65 text-rose-100 text-[11px] font-semibold font-mono-nums shadow">
               Öfke · +%50 Hasar ({self.rageTimer.toFixed(1)}s)
             </div>
           )}
           {self.wolfWAuraTimer > 0 && (
-            <div className="px-2.5 py-1 rounded-md bg-red-950/90 border border-red-400/60 text-red-100 text-[11px] font-semibold font-mono-nums shadow">
+            <div className="px-2.5 py-1 rounded-md bg-red-950/95 border border-red-400/60 text-red-100 text-[11px] font-semibold font-mono-nums shadow">
               Kurt Alanı ({self.wolfWAuraTimer.toFixed(1)}s)
             </div>
           )}
           {self.blooderWTimer > 0 && (
-            <div className="px-2.5 py-1 rounded-md bg-rose-950/90 border border-rose-400/60 text-rose-100 text-[11px] font-semibold font-mono-nums shadow">
+            <div className="px-2.5 py-1 rounded-md bg-rose-950/95 border border-rose-400/60 text-rose-100 text-[11px] font-semibold font-mono-nums shadow">
               Kanlı Deliş · Zırh Delme ({self.blooderWTimer.toFixed(1)}s)
             </div>
           )}
           {self.blooderETimer > 0 && (
-            <div className="px-2.5 py-1 rounded-md bg-rose-950/90 border border-rose-400/60 text-rose-100 text-[11px] font-semibold font-mono-nums shadow">
+            <div className="px-2.5 py-1 rounded-md bg-rose-950/95 border border-rose-400/60 text-rose-100 text-[11px] font-semibold font-mono-nums shadow">
               Kanlı Diken · +%Diken ({self.blooderETimer.toFixed(1)}s)
             </div>
           )}
           {self.slimeWTimer > 0 && (
-            <div className="px-2.5 py-1 rounded-md bg-lime-950/90 border border-lime-400/60 text-lime-100 text-[11px] font-semibold font-mono-nums shadow">
+            <div className="px-2.5 py-1 rounded-md bg-lime-950/95 border border-lime-400/60 text-lime-100 text-[11px] font-semibold font-mono-nums shadow">
               Yuvarlanma 2x Hız ({self.slimeWTimer.toFixed(1)}s)
             </div>
           )}
-          {self.titanETimer > 0 && (
-            <div className="px-2.5 py-1 rounded-md bg-amber-950/90 border border-amber-400/60 text-amber-100 text-[11px] font-semibold font-mono-nums shadow">
-              Dikenli Koruma ({self.titanETimer.toFixed(1)}s)
-            </div>
-          )}
           {self.wizardWTimer > 0 && (
-            <div className="px-2.5 py-1 rounded-md bg-indigo-950/90 border border-indigo-400/60 text-indigo-100 text-[11px] font-semibold font-mono-nums shadow">
+            <div className="px-2.5 py-1 rounded-md bg-indigo-950/95 border border-indigo-400/60 text-indigo-100 text-[11px] font-semibold font-mono-nums shadow">
               İkili Atış ({self.wizardWTimer.toFixed(1)}s)
             </div>
           )}

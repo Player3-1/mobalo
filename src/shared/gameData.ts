@@ -186,7 +186,8 @@ export const TIMED_MONSTERS: TimedMonsterSpec[] = [
 ];
 
 export function xpForLevel(level: number): number {
-  return 100 + (level - 1) * 75;
+  const step = Math.max(0, level - 1);
+  return Math.round((130 + step * 90 + step * step * 14) / 5) * 5;
 }
 
 export const CHAMPIONS: Record<ChampionId, ChampionDefinition> = {
@@ -481,23 +482,23 @@ export const CHAMPIONS: Record<ChampionId, ChampionDefinition> = {
     secondaryColor: '#1c1917',
     accentColor: '#fbbf24',
     baseStats: {
-      maxHp: 924,
+      maxHp: 620,
       ad: 35,
       armor: 0,
       moveSpeed: 10,
       attackRange: 3.3,
-      attackSpeed: 0.78,
-      hpRegen: 6.5,
+      attackSpeed: 0.84,
+      hpRegen: 5.0,
     },
     abilities: {
       Q: {
         slot: 'Q',
-        name: 'Çelik Siper',
-        description: 'Maksimum canının %20’si (+%4/sv) kadar kalkan kazanır.',
+        name: 'Çelik Çarpışma',
+        description: 'Etrafına 75 (+%15/sv) alan hasarı vurur ve 4sn boyunca max canının %15’i (+%3/sv) kadar kalkan kazanır.',
         targetType: 'self',
         range: 0,
-        radius: 3.0,
-        cooldown: 20,
+        radius: 4.5,
+        cooldown: 16,
         effectTag: 'shield',
         color: '#fbbf24',
         maxRank: 5,
@@ -505,35 +506,35 @@ export const CHAMPIONS: Record<ChampionId, ChampionDefinition> = {
       W: {
         slot: 'W',
         name: 'Savaş Nidası',
-        description: 'Kendine ve yakındaki dostlara 4sn (+0.2sn/sv) boyunca %25 (+%2/sv) dayanıklılık sağlar.',
+        description: 'Kendine ve yakındaki dostlara 3.5sn (+0.2sn/sv) boyunca %20 (+%2/sv) dayanıklılık sağlar.',
         targetType: 'self',
         range: 0,
-        radius: 8.5,
-        cooldown: 22,
+        radius: 7.5,
+        cooldown: 20,
         effectTag: 'buff',
         color: '#f59e0b',
         maxRank: 5,
       },
       E: {
         slot: 'E',
-        name: 'Dikenli Duruş',
-        description: '3sn kendini %25 yavaşlatır, %10 diken ve %25 dayanıklılık kazanır; süre bitince yakındakileri 1sn kışkırtıp dondurur.',
-        targetType: 'self',
-        range: 0,
-        radius: 6.5,
-        cooldown: 25,
+        name: 'Kalkan Hücumu',
+        description: 'İmleç yönüne hücum atar; çarptığı rakiplere 90 (+%15/sv) hasar verir ve anında 1.1sn (+0.1sn/sv) sersemletir.',
+        targetType: 'point',
+        range: 6.5,
+        radius: 3.4,
+        cooldown: 18,
         effectTag: 'stun',
         color: '#fb923c',
         maxRank: 5,
       },
       R: {
         slot: 'R',
-        name: 'Mutlak Kalkan',
-        description: 'Gelen 1 (Sv2: 2, Sv3: 3) her türlü vuruşu/hasarı tamamen bloklar ve 0 hasar alır.',
+        name: 'Mutlak Kale',
+        description: 'Gelen 1 (Sv3: 2) vuruşu tamamen bloklar, anında max canının %10’unu (+%2/sv) yeniler ve yakındakileri 2sn %35 yavaşlatır.',
         targetType: 'self',
         range: 0,
-        radius: 3.0,
-        cooldown: 37,
+        radius: 5.5,
+        cooldown: 42,
         effectTag: 'shield',
         color: '#fef08a',
         maxRank: 3,

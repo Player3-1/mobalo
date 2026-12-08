@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameView } from './components/GameView.tsx';
 import { LobbyScreen } from './components/LobbyScreen.tsx';
+import { VercelHybridTransport } from './game/vercelTransport.ts';
 import type {
   BotDifficultySetting,
   ChampionId,
@@ -28,21 +29,32 @@ function getSessionToken(): string {
   }
 }
 
-function getWebSocketUrl(): string {
+function getCustomWsUrl(): string | null {
   const custom = (import.meta.env.VITE_WS_URL as string | undefined)?.trim();
-  if (custom) {
-    let url = custom.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
-    if (!/\/ws($|\?)/i.test(url)) {
-      url = `${url.replace(/\/+$/, '')}/ws`;
-    }
-    return url;
+  if (!custom) return null;
+  let url = custom.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
+  if (!/\/ws($|\?)/i.test(url)) {
+    url = `${url.replace(/\/+$/, '')}/ws`;
   }
+  return url;
+}
+
+function isVercelWithoutCustomWs(): boolean {
+  if (getCustomWsUrl()) return false;
+  const host = window.location.hostname.toLowerCase();
+  return host.endsWith('.vercel.app');
+}
+
+function getWebSocketUrl(): string {
+  const custom = getCustomWsUrl();
+  if (custom) return custom;
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${window.location.host}/ws`;
 }
 
 export default function App() {
   const wsRef = useRef<WebSocket | null>(null);
+  const hybridRef = useRef<VercelHybridTransport | null>(null);
   const [connected, setConnected] = useState(false);
   const [pingMs, setPingMs] = useState<number | null>(null);
   const [selfId, setSelfId] = useState('');
@@ -71,6 +83,85 @@ export default function App() {
     let reconnectTimer = 0;
     let pingTimer = 0;
     let attempt = 0;
+    let wsEverOpened = false;
+
+    const handleServerMessage = (msg: ServerMessage) => {
+      if (!alive) return;
+      switch (msg.type) {
+        case 'pong': {
+          const rtt = Math.max(1, Math.round(performance.now() - msg.t));
+          setPingMs(rtt);
+          break;
+        }
+        case 'welcome':
+          setSelfId(msg.playerId);
+          setRooms(msg.rooms);
+          if (!msg.restored && pendingRoomInviteRef.current) {
+            const roomTarget = pendingRoomInviteRef.current;
+            pendingRoomInviteRef.current = null;
+            const joinMsg: ClientMessage = {
+              type: 'join_room',
+              roomId: roomTarget,
+              playerName: playerNameRef.current,
+            };
+            if (hybridRef.current) {
+              hybridRef.current.send(joinMsg);
+            } else if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+              wsRef.current.send(JSON.stringify(joinMsg));
+            }
+          }
+          break;
+        case 'rooms_list':
+          setRooms(msg.rooms);
+          break;
+        case 'room_joined':
+          setSelfId(msg.selfId);
+          setCurrentLobby(msg.lobby);
+          inMatchRef.current = false;
+          setInitialSnapshot(null);
+          setErrorMsg(null);
+          break;
+        case 'lobby_update':
+          setCurrentLobby(msg.lobby);
+          break;
+        case 'match_started':
+          if (msg.selfId) {
+            setSelfId(msg.selfId);
+          }
+          if (!inMatchRef.current) {
+            inMatchRef.current = true;
+            setInitialSnapshot(msg.snapshot);
+          } else {
+            snapshotListenersRef.current.forEach((fn) => fn(msg.snapshot));
+          }
+          break;
+        case 'snapshot':
+          if (inMatchRef.current) {
+            snapshotListenersRef.current.forEach((fn) => fn(msg.snapshot));
+          }
+          break;
+        case 'error':
+          setErrorMsg(msg.message);
+          break;
+      }
+    };
+
+    const startHybridFallback = () => {
+      if (!alive || hybridRef.current) return;
+      wsRef.current = null;
+      const hybrid = new VercelHybridTransport(
+        (msg) => handleServerMessage(msg),
+        (isConnected) => {
+          if (alive) setConnected(isConnected);
+        },
+      );
+      hybridRef.current = hybrid;
+      hybrid.send({ type: 'ping', t: performance.now() });
+      window.clearInterval(pingTimer);
+      pingTimer = window.setInterval(() => {
+        hybrid.send({ type: 'ping', t: performance.now() });
+      }, 4000);
+    };
 
     const sendPing = (ws: WebSocket) => {
       if (ws.readyState === WebSocket.OPEN) {
@@ -79,14 +170,20 @@ export default function App() {
     };
 
     const connect = () => {
-      if (!alive) return;
+      if (!alive || hybridRef.current) return;
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return;
+
+      if (isVercelWithoutCustomWs()) {
+        startHybridFallback();
+        return;
+      }
 
       const ws = new WebSocket(getWebSocketUrl());
       wsRef.current = ws;
 
       ws.onopen = () => {
         if (!alive) return;
+        wsEverOpened = true;
         attempt = 0;
         setConnected(true);
         setErrorMsg(null);
@@ -112,81 +209,27 @@ export default function App() {
         } catch {
           return;
         }
-
-        switch (msg.type) {
-          case 'pong': {
-            const rtt = Math.max(1, Math.round(performance.now() - msg.t));
-            setPingMs(rtt);
-            break;
-          }
-          case 'welcome':
-            setSelfId(msg.playerId);
-            setRooms(msg.rooms);
-            if (!msg.restored && pendingRoomInviteRef.current) {
-              const roomTarget = pendingRoomInviteRef.current;
-              pendingRoomInviteRef.current = null;
-              ws.send(
-                JSON.stringify({
-                  type: 'join_room',
-                  roomId: roomTarget,
-                  playerName: playerNameRef.current,
-                } satisfies ClientMessage),
-              );
-            }
-            break;
-          case 'rooms_list':
-            setRooms(msg.rooms);
-            break;
-          case 'room_joined':
-            setSelfId(msg.selfId);
-            setCurrentLobby(msg.lobby);
-            inMatchRef.current = false;
-            setInitialSnapshot(null);
-            setErrorMsg(null);
-            break;
-          case 'lobby_update':
-            setCurrentLobby(msg.lobby);
-            break;
-          case 'match_started':
-            if (msg.selfId) {
-              setSelfId(msg.selfId);
-            }
-            if (!inMatchRef.current) {
-              inMatchRef.current = true;
-              setInitialSnapshot(msg.snapshot);
-            } else {
-              snapshotListenersRef.current.forEach((fn) => fn(msg.snapshot));
-            }
-            break;
-          case 'snapshot':
-            if (inMatchRef.current) {
-              snapshotListenersRef.current.forEach((fn) => fn(msg.snapshot));
-            }
-            break;
-          case 'error':
-            setErrorMsg(msg.message);
-            break;
-        }
+        handleServerMessage(msg);
       };
 
       ws.onclose = () => {
         if (!alive) return;
         setConnected(false);
         window.clearInterval(pingTimer);
-        attempt += 1;
-        if (attempt >= 3) {
-          setErrorMsg('WebSocket sunucusuna bağlanılamadı. Vercel gibi statik sunucularda kalıcı WebSocket sunucusu (server.ts) çalışmaz; arka ucu Node/WebSocket destekli bir sunucuda çalıştırıp VITE_WS_URL tanımlayın.');
-        }
-        if (attempt >= 5) {
+        if (!wsEverOpened) {
+          // Static host (e.g. Vercel custom domain without WebSocket server): switch cleanly to browser/P2P engine
+          startHybridFallback();
           return;
         }
-        const delay = Math.min(8000, 500 * Math.pow(2, attempt - 1));
+        attempt += 1;
+        const delay = Math.min(2500, 350 * Math.pow(1.6, attempt));
         window.clearTimeout(reconnectTimer);
         reconnectTimer = window.setTimeout(connect, delay);
       };
     };
 
     const handleOnline = () => {
+      if (hybridRef.current) return;
       if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
         window.clearTimeout(reconnectTimer);
         connect();
@@ -201,10 +244,16 @@ export default function App() {
       window.clearTimeout(reconnectTimer);
       window.clearInterval(pingTimer);
       wsRef.current?.close();
+      hybridRef.current?.dispose();
+      hybridRef.current = null;
     };
   }, []);
 
   const send = useCallback((msg: ClientMessage) => {
+    if (hybridRef.current) {
+      hybridRef.current.send(msg);
+      return;
+    }
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(msg));
     }

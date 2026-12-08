@@ -1,0 +1,6 @@
+{
+  "name": "Valoria Arena",
+  "description": "7 şampiyon, 10 eşya, bot ve gerçek oyunculu 2.5D MOBA arenası.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -19,7 +19,7 @@ export interface AnimatedActor {
   dragonShieldDome?: THREE.Mesh;
   recallGroup?: THREE.Group;
   rageAura?: THREE.Mesh;
-  executeRing?: THREE.Mesh;
+  executeRing?: THREE.Object3D;
   blooderHands?: [THREE.Mesh, THREE.Mesh];
   blooderHandMat?: THREE.MeshStandardMaterial;
 }
@@ -627,20 +627,53 @@ export function createChampionModel(
   rageAura.visible = false;
   root.add(rageAura);
 
-  // Kopart Execute red target ring
-  const executeRingGeo = new THREE.RingGeometry(1.52, 1.95, 32);
-  executeRingGeo.rotateX(-Math.PI / 2);
-  const executeRing = new THREE.Mesh(
-    executeRingGeo,
+  // Kopart Execute red target ring + crimson danger aura
+  const executeRing = new THREE.Group();
+  const executeGroundGeo = new THREE.RingGeometry(1.64, 2.24, 36);
+  executeGroundGeo.rotateX(-Math.PI / 2);
+  const executeGroundMat = new THREE.MeshBasicMaterial({
+    color: '#ff1f1f',
+    transparent: true,
+    opacity: 0.96,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const executeGroundRing = new THREE.Mesh(executeGroundGeo, executeGroundMat);
+  executeGroundRing.position.y = 0.22;
+  executeGroundRing.renderOrder = 6;
+
+  const executeAuraCylinder = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.68, 1.9, 2.3, 24, 1, true),
     new THREE.MeshBasicMaterial({
       color: '#ef4444',
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.26,
       side: THREE.DoubleSide,
       depthWrite: false,
+      toneMapped: false,
     }),
   );
-  executeRing.position.y = 0.14;
+  executeAuraCylinder.position.y = 1.18;
+  executeAuraCylinder.renderOrder = 5;
+
+  const bracketGeo = new THREE.BoxGeometry(0.24, 0.08, 0.54);
+  const bracketMat = new THREE.MeshBasicMaterial({
+    color: '#fca5a5',
+    transparent: true,
+    opacity: 0.95,
+    toneMapped: false,
+  });
+  for (let i = 0; i < 4; i++) {
+    const bracket = new THREE.Mesh(bracketGeo, bracketMat);
+    const ang = (i * Math.PI) / 2;
+    bracket.position.set(Math.sin(ang) * 2.1, 0.26, Math.cos(ang) * 2.1);
+    bracket.rotation.y = ang;
+    bracket.renderOrder = 6;
+    executeRing.add(bracket);
+  }
+
+  executeRing.add(executeGroundRing, executeAuraCylinder);
   executeRing.visible = false;
   root.add(executeRing);
 

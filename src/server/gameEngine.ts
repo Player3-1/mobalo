@@ -508,6 +508,11 @@ export class GameRoom {
         (msg.difficulty === 'easy' || msg.difficulty === 'medium' || msg.difficulty === 'hard' || msg.difficulty === 'random')
       ) {
         slots[msg.slotIndex].difficulty = msg.difficulty;
+        const firstDiff = slots[0]?.difficulty ?? msg.difficulty;
+        if (slots.every((s) => s.difficulty === firstDiff)) {
+          if (msg.team === 'blue') this.blueBotDifficulty = firstDiff;
+          else this.redBotDifficulty = firstDiff;
+        }
       }
       if (msg.championId && (msg.championId === 'random' || CHAMPIONS[msg.championId])) {
         slots[msg.slotIndex].championId = msg.championId;
@@ -1339,7 +1344,7 @@ export class GameRoom {
       c.superCooldown = def.cooldown;
       c.recalling = false;
       c.castAnimTimer = 0.35;
-      const instantHeal = Math.round(c.maxHp * 0.25);
+      const instantHeal = Math.round(c.maxHp * 0.5);
       c.hp = Math.min(c.maxHp, c.hp + instantHeal);
       c.superHealTimer = 3.0;
       c.superHealTick = 0;
@@ -1353,7 +1358,7 @@ export class GameRoom {
       c.superCooldown = def.cooldown;
       c.recalling = false;
       c.castAnimTimer = 0.35;
-      c.superMightTimer = 3.0;
+      c.superMightTimer = 5.0;
       this.recomputeStats(c, true);
       this.emitEvent({ type: 'vfx', vfxKind: 'rage', x: c.x, z: c.z, color: def.color, radius: 3.4, targetPlayerId: c.id });
       this.emitEvent({ type: 'sfx', sfxKind: 'spell', x: c.x, z: c.z });
@@ -1364,7 +1369,7 @@ export class GameRoom {
       c.superCooldown = def.cooldown;
       c.recalling = false;
       c.castAnimTimer = 0.35;
-      c.superShieldTimer = 3.0;
+      c.superShieldTimer = 4.0;
       this.recomputeStats(c, true);
       this.emitEvent({ type: 'vfx', vfxKind: 'shield', x: c.x, z: c.z, color: def.color, radius: 3.4, targetPlayerId: c.id });
       this.emitEvent({ type: 'sfx', sfxKind: 'spell', x: c.x, z: c.z });
@@ -1391,9 +1396,9 @@ export class GameRoom {
       c.recalling = false;
       c.castAnimTimer = 0.35;
       c.rotY = angleTo(c.x, c.z, enemy.x, enemy.z);
-      enemy.weaknessTimer = Math.max(enemy.weaknessTimer, 3.0);
+      enemy.weaknessTimer = Math.max(enemy.weaknessTimer, 6.0);
       enemy.weaknessPct = Math.max(enemy.weaknessPct, 0.5);
-      enemy.slowTimer = Math.max(enemy.slowTimer, 3.0);
+      enemy.slowTimer = Math.max(enemy.slowTimer, 6.0);
       enemy.slowAmount = Math.max(enemy.slowAmount, 0.25);
       this.recomputeStats(enemy, true);
       this.emitEvent({
@@ -1443,7 +1448,7 @@ export class GameRoom {
       let best: InternalChampion | null = null;
       let bestCursorDist = Infinity;
       for (const ch of this.champions.values()) {
-        if (ch.team !== c.team && ch.alive && ch.hp <= ch.maxHp * 0.25 && dist(c.x, c.z, ch.x, ch.z) <= 20) {
+        if (ch.team !== c.team && ch.alive && ch.hp <= ch.maxHp * 0.4 && dist(c.x, c.z, ch.x, ch.z) <= 20) {
           const cd = dist(tx, tz, ch.x, ch.z);
           if (cd < bestCursorDist) {
             bestCursorDist = cd;
@@ -3728,6 +3733,21 @@ export class GameRoom {
     bot.botWaypointIdx = bestIdx;
   }
 
+  private findNearestSafeTower(team: Team, x: number, z: number): { x: number; z: number } {
+    const fountain = FOUNTAINS[team];
+    let best: { x: number; z: number } = { x: fountain.x, z: fountain.z };
+    let bestScore = dist(x, z, fountain.x, fountain.z) * 0.92;
+    for (const tow of this.towers) {
+      if (tow.team !== team || !tow.alive) continue;
+      const d = dist(x, z, tow.x, tow.z);
+      if (d < bestScore) {
+        bestScore = d;
+        best = { x: tow.x, z: tow.z };
+      }
+    }
+    return best;
+  }
+
   private updateBotAI(bot: InternalChampion, dt: number) {
     bot.botThinkTimer -= dt;
     if (bot.botThinkTimer > 0) return;
@@ -3735,20 +3755,23 @@ export class GameRoom {
     const isEasy = diff === 'easy';
     const isHard = diff === 'hard';
     bot.botThinkTimer = isHard
-      ? 0.12 + Math.random() * 0.06
+      ? 0.11 + Math.random() * 0.05
       : isEasy
-        ? 0.56 + Math.random() * 0.28
-        : 0.24 + Math.random() * 0.14;
+        ? 0.4 + Math.random() * 0.22
+        : 0.21 + Math.random() * 0.11;
 
     const fountain = FOUNTAINS[bot.team];
-    const dirToBaseX = fountain.x - bot.x;
-    const dirToBaseZ = fountain.z - bot.z;
-    const baseDist = Math.max(1, Math.hypot(dirToBaseX, dirToBaseZ));
-    const retreatUnitX = dirToBaseX / baseDist;
-    const retreatUnitZ = dirToBaseZ / baseDist;
-    const nearOwnFountain = dist(bot.x, bot.z, fountain.x, fountain.z) < 26;
+    const safeTower = this.findNearestSafeTower(bot.team, bot.x, bot.z);
+    const dirToSafeX = safeTower.x - bot.x;
+    const dirToSafeZ = safeTower.z - bot.z;
+    const safeDist = Math.max(1, Math.hypot(dirToSafeX, dirToSafeZ));
+    const safeDirX = dirToSafeX / safeDist;
+    const safeDirZ = dirToSafeZ / safeDist;
+    const retreatDestX = safeDist <= 6 ? fountain.x : safeTower.x;
+    const retreatDestZ = safeDist <= 6 ? fountain.z : safeTower.z;
+    const nearOwnFountain = dist(bot.x, bot.z, fountain.x, fountain.z) < 25;
 
-    // 1. Upgrade skills (Easy doesn't optimize R > Q > E > W)
+    // 1. Upgrade skills (Kötü bots level skills suboptimally; Orta/İyi prioritize R > Q > E > W)
     while (bot.skillPoints > 0) {
       const upgraded = isEasy
         ? this.upgradeAbility(bot, 'Q') ||
@@ -3762,7 +3785,7 @@ export class GameRoom {
       if (!upgraded) break;
     }
 
-    // 2. Smart item purchasing (Easy caps at 3 items & buys slowly; Medium/Hard buy full build)
+    // 2. Item purchasing (Kötü caps at 3 items; Orta/İyi buy full build)
     const build = BOT_BUILD_ORDER[bot.championId];
     const ownedCount = bot.items.filter((x) => x !== null).length;
     if (!isEasy || (ownedCount < 3 && (nearOwnFountain || Math.random() < 0.35))) {
@@ -3774,10 +3797,11 @@ export class GameRoom {
     }
 
     // Check nearby enemy & allied champions for tactical awareness
-    const threatRange = nearOwnFountain ? 14 : isEasy ? 15 : isHard ? 22 : 19;
+    const threatRange = nearOwnFountain ? 14 : isEasy ? 15.5 : isHard ? 23 : 19.5;
     let bestEnemy: InternalChampion | null = null;
     let bestEnemyScore = Infinity;
     let bestEnemyDist = Infinity;
+    let nearestAnyEnemyDist = Infinity;
     let nearbyEnemyCount = 0;
     let nearbyAllyCount = 1;
 
@@ -3785,25 +3809,25 @@ export class GameRoom {
       if (!ch.alive || ch.id === bot.id) continue;
       const d = dist(bot.x, bot.z, ch.x, ch.z);
       if (ch.team !== bot.team) {
+        if (d < nearestAnyEnemyDist) nearestAnyEnemyDist = d;
         if (d <= 15) nearbyEnemyCount++;
         if (d <= threatRange) {
-          const hpRatio = ch.hp / Math.max(1, ch.maxHp);
-          // Hard bots snipe low-HP killable targets aggressively; Easy bots just pick nearest
-          const score = isEasy ? d : d - (1 - hpRatio) * (isHard ? 16 : 11);
+          const hpR = ch.hp / Math.max(1, ch.maxHp);
+          const score = isEasy ? d : d - (1 - hpR) * (isHard ? 16 : 11);
           if (score < bestEnemyScore) {
             bestEnemyScore = score;
             bestEnemy = ch;
             bestEnemyDist = d;
           }
         }
-      } else if (d <= 14) {
+      } else if (d <= 14.5) {
         nearbyAllyCount++;
       }
     }
 
-    // If channeling recall, keep channeling unless threatened or healed
+    // Cancel Recall immediately if ANY enemy approaches (never sit helpless at low HP)
     if (bot.recalling) {
-      if (bestEnemy && bestEnemyDist < 12 && bot.hp > bot.maxHp * 0.22) {
+      if (nearestAnyEnemyDist < 15.5) {
         bot.recalling = false;
       } else {
         return;
@@ -3864,10 +3888,29 @@ export class GameRoom {
       }
     }
 
-    // 4. Smart retreat & recall
-    const enemyKillable = Boolean(bestEnemy && bestEnemy.hp <= bestEnemy.maxHp * 0.25 && bestEnemy.hp <= bot.hp * 1.15);
-    const outnumbered = nearbyEnemyCount >= nearbyAllyCount + 1;
+    // 4. Human-like fight-or-flight assessment (don't blindly flee on first low-HP tick)
     const hpRatio = bot.hp / Math.max(1, bot.maxHp);
+    const effHpRatio = (bot.hp + bot.shield) / Math.max(1, bot.maxHp);
+    const enemyHpRatio = bestEnemy ? bestEnemy.hp / Math.max(1, bestEnemy.maxHp) : 1;
+    const outnumbered = nearbyEnemyCount >= nearbyAllyCount + 1;
+    const enemyKillable = Boolean(
+      bestEnemy && enemyHpRatio <= 0.35 && bot.hp + bot.shield >= bestEnemy.hp * 0.45,
+    );
+    const canSustainInFight =
+      ((bot.superId === 'heal' || bot.superId === 'shield') && bot.superCooldown <= 0) ||
+      (bot.championId === 'blooder' &&
+        ((bot.abilityRanks.W > 0 && bot.abilityCooldowns.W <= 0) ||
+          (bot.abilityRanks.E > 0 && bot.abilityCooldowns.E <= 0) ||
+          (bot.abilityRanks.R > 0 && bot.abilityCooldowns.R <= 0))) ||
+      (bot.championId === 'wolf' && bot.abilityRanks.E > 0 && bot.abilityCooldowns.E <= 0) ||
+      (bot.championId === 'titan' &&
+        ((bot.abilityRanks.Q > 0 && bot.abilityCooldowns.Q <= 0) ||
+          (bot.abilityRanks.R > 0 && bot.abilityCooldowns.R <= 0)));
+    const winnableDuel = Boolean(
+      bestEnemy &&
+        !outnumbered &&
+        (enemyKillable || effHpRatio >= enemyHpRatio - 0.14 || (canSustainInFight && effHpRatio >= 0.14)),
+    );
 
     // If recovering at own fountain, wait until healed >= 75% unless base is under attack
     if (dist(bot.x, bot.z, fountain.x, fountain.z) <= 13 && hpRatio < 0.75 && !bestEnemy) {
@@ -3876,18 +3919,18 @@ export class GameRoom {
       return;
     }
 
-    // 5. Smart enemy tower safety: step just outside tower range
+    // 5. Enemy tower safety: step just outside tower range unless minions tank or tower/kill is finishable
     const towerDangerRange = isEasy ? 12.2 : 14.5;
     for (const tow of this.towers) {
       if (tow.team !== bot.team && tow.alive && dist(bot.x, bot.z, tow.x, tow.z) < towerDangerRange) {
         const alliedMinionNearTower = this.minions.some(
           (m) => m.team === bot.team && m.hp > 0 && dist(m.x, m.z, tow.x, tow.z) < 14,
         );
-        const canFinishTower = tow.hp <= tow.maxHp * 0.16 && hpRatio > 0.38 && !bestEnemy;
-        const canSecureKill = !isEasy && enemyKillable && hpRatio > 0.30;
+        const canFinishTower = tow.hp <= tow.maxHp * 0.16 && hpRatio > 0.35 && !bestEnemy;
+        const canSecureKill = !isEasy && enemyKillable && hpRatio > 0.28;
         if (!alliedMinionNearTower && !canFinishTower && !canSecureKill) {
-          const dx = fountain.x - tow.x;
-          const dz = fountain.z - tow.z;
+          const dx = retreatDestX - tow.x;
+          const dz = retreatDestZ - tow.z;
           const len = Math.max(1, Math.hypot(dx, dz));
           bot.targetEntityId = null;
           bot.moveTarget = {
@@ -3899,8 +3942,8 @@ export class GameRoom {
       }
     }
 
-    if (!bestEnemy && hpRatio < (isEasy ? 0.35 : 0.30) && !nearOwnFountain) {
-      // Out of combat and low: channel Recall (B) safely instead of running across the map
+    // 6. Safe Recall only when truly out of danger
+    if (nearestAnyEnemyDist > 22 && !bestEnemy && hpRatio < (isEasy ? 0.25 : 0.24) && !nearOwnFountain) {
       bot.targetEntityId = null;
       bot.moveTarget = null;
       bot.recalling = true;
@@ -3908,149 +3951,233 @@ export class GameRoom {
       return;
     }
 
-    const lowHpRetreat = isEasy ? 0.28 : isHard ? 0.12 : 0.14;
-    const outnumberedRetreat = isEasy ? 0.40 : isHard ? 0.24 : 0.26;
-    if (
+    // 7. Fighting retreat (only disengage when losing & unable to turn the fight, using peel/CC & safe towers)
+    const lowHpRetreat = isEasy ? 0.14 : isHard ? 0.16 : 0.15;
+    const outnumberedRetreat = isEasy ? 0.25 : isHard ? 0.28 : 0.26;
+    const shouldRetreat =
       !nearOwnFountain &&
       !enemyKillable &&
-      (hpRatio < lowHpRetreat || (outnumbered && hpRatio < outnumberedRetreat))
-    ) {
+      !winnableDuel &&
+      ((effHpRatio < lowHpRetreat && !canSustainInFight) ||
+        (outnumbered && effHpRatio < outnumberedRetreat && !canSustainInFight));
+
+    if (shouldRetreat) {
       if (!isEasy && bot.superCooldown <= 0) {
-        if (bot.superId === 'flash' && bestEnemy && bestEnemyDist <= 10) {
-          this.castSuper(bot, clampArena(bot.x + retreatUnitX * 26), clampArena(bot.z + retreatUnitZ * 26));
-        } else if (bot.superId === 'heal') {
-          this.castSuper(bot, bot.x, bot.z);
-        } else if (bot.superId === 'shield') {
+        if (bot.superId === 'flash' && bestEnemy && bestEnemyDist <= 10.5) {
+          this.castSuper(bot, clampArena(bot.x + safeDirX * 26), clampArena(bot.z + safeDirZ * 26));
+        } else if (bot.superId === 'heal' || bot.superId === 'shield') {
           this.castSuper(bot, bot.x, bot.z);
         }
       }
+
+      // Human-like peel / defensive spells while backing up instead of walking away silently
+      if (!isEasy && bestEnemy && bestEnemyDist <= 13) {
+        const abs = CHAMPIONS[bot.championId].abilities;
+        if (bot.championId === 'slime') {
+          if (bot.slimeWTimer > 0) {
+            bot.slimeWTarget = { x: retreatDestX, z: retreatDestZ };
+          } else if (bot.abilityRanks.W > 0 && bot.abilityCooldowns.W <= 0) {
+            this.castAbility(bot, 'W', retreatDestX, retreatDestZ);
+          } else if (bot.abilityRanks.E > 0 && bot.abilityCooldowns.E <= 0 && bestEnemyDist <= abs.E.range) {
+            this.castAbility(bot, 'E', bestEnemy.x, bestEnemy.z);
+          }
+        } else if (bot.championId === 'frogy') {
+          if (bot.abilityRanks.E > 0 && bot.abilityCooldowns.E <= 0 && bestEnemyDist <= abs.E.range) {
+            this.castAbility(bot, 'E', bestEnemy.x, bestEnemy.z);
+          } else if (bot.abilityRanks.Q > 0 && bot.abilityCooldowns.Q <= 0 && bestEnemyDist <= abs.Q.range) {
+            this.castAbility(bot, 'Q', bestEnemy.x, bestEnemy.z);
+          } else if (bot.abilityRanks.W > 0 && bot.abilityCooldowns.W <= 0) {
+            this.castAbility(bot, 'W', clampArena(bot.x + safeDirX * 14), clampArena(bot.z + safeDirZ * 14));
+          }
+        } else if (bot.championId === 'wizard') {
+          if (bot.abilityRanks.E > 0 && bot.abilityCooldowns.E <= 0 && bestEnemyDist <= abs.E.range) {
+            this.castAbility(bot, 'E', bestEnemy.x, bestEnemy.z);
+          }
+        } else if (bot.championId === 'archer') {
+          if (bot.abilityRanks.E > 0 && bot.abilityCooldowns.E <= 0 && bestEnemyDist <= abs.E.range) {
+            this.castAbility(bot, 'E', bestEnemy.x, bestEnemy.z);
+          }
+        } else if (bot.championId === 'titan') {
+          if (bot.abilityRanks.Q > 0 && bot.abilityCooldowns.Q <= 0) {
+            this.castAbility(bot, 'Q', bot.x, bot.z);
+          }
+        } else if (bot.championId === 'blooder') {
+          if (bot.abilityRanks.E > 0 && bot.abilityCooldowns.E <= 0) {
+            this.castAbility(bot, 'E', bot.x, bot.z);
+          }
+        }
+      }
+
+      // If safe under own tower and not pursued right on top, stop running further back
+      const safeUnderOwnTower = safeDist <= 7.5 && (!bestEnemy || bestEnemyDist > 9.5);
       bot.targetEntityId = null;
-      bot.moveTarget = {
-        x: clampArena(bot.x + retreatUnitX * 18),
-        z: clampArena(bot.z + retreatUnitZ * 18),
-      };
+      bot.moveTarget = safeUnderOwnTower
+        ? { x: safeTower.x, z: safeTower.z }
+        : {
+            x: clampArena(bot.x + safeDirX * Math.min(18, safeDist)),
+            z: clampArena(bot.z + safeDirZ * Math.min(18, safeDist)),
+          };
       return;
     }
 
-    // 6. Wizard Q heal check for injured teammate
+    // 9. Wizard Q heal check for injured teammate
     if (bot.championId === 'wizard' && bot.abilityRanks.Q > 0 && bot.abilityCooldowns.Q <= 0) {
       for (const ally of this.champions.values()) {
-        if (ally.team === bot.team && ally.id !== bot.id && ally.alive && ally.hp < ally.maxHp * 0.72 && dist(bot.x, bot.z, ally.x, ally.z) <= 13) {
+        if (
+          ally.team === bot.team &&
+          ally.id !== bot.id &&
+          ally.alive &&
+          ally.hp < ally.maxHp * 0.74 &&
+          dist(bot.x, bot.z, ally.x, ally.z) <= 13.5
+        ) {
           this.castAbility(bot, 'Q', ally.x, ally.z);
           return;
         }
       }
     }
 
-    // 7. Super ability usage in combat (Easy bots skip Super; Hard bots also Flash-engage on killable targets)
-    if (!isEasy && bot.superCooldown <= 0) {
-      if (bot.superId === 'heal' && hpRatio < (isHard ? 0.5 : 0.42)) {
+    // 10. Super ability usage in combat
+    const allowSuper = !isEasy || Math.random() < 0.25;
+    if (allowSuper && bot.superCooldown <= 0) {
+      if (bot.superId === 'heal' && hpRatio < (isHard ? 0.48 : 0.4) && (bestEnemy || hpRatio < 0.35)) {
         this.castSuper(bot, bot.x, bot.z);
-      } else if (bot.superId === 'shield' && hpRatio < (isHard ? 0.65 : 0.55) && bestEnemy && bestEnemyDist <= 10) {
+      } else if (bot.superId === 'shield' && hpRatio < (isHard ? 0.68 : 0.56) && bestEnemy && bestEnemyDist <= 10.5) {
         this.castSuper(bot, bot.x, bot.z);
-      } else if ((bot.superId === 'might' || bot.superId === 'terror') && bestEnemy && bestEnemyDist <= 10) {
+      } else if ((bot.superId === 'might' || bot.superId === 'terror') && bestEnemy && bestEnemyDist <= 10.5) {
         this.castSuper(bot, bot.x, bot.z);
-      } else if (bot.superId === 'poison' && bestEnemy && bestEnemyDist <= 6.5) {
+      } else if (bot.superId === 'poison' && bestEnemy && bestEnemyDist <= 6.8) {
         this.castSuper(bot, bestEnemy.x, bestEnemy.z);
-      } else if (
-        bot.superId === 'execute' &&
-        bestEnemy &&
-        bestEnemyDist <= 20 &&
-        bestEnemy.hp <= bestEnemy.maxHp * 0.25
-      ) {
+      } else if (bot.superId === 'execute' && bestEnemy && bestEnemyDist <= 20 && enemyHpRatio <= 0.4) {
         this.castSuper(bot, bestEnemy.x, bestEnemy.z);
       } else if (
         isHard &&
         bot.superId === 'flash' &&
         bestEnemy &&
-        bestEnemyDist > 12 &&
-        bestEnemyDist <= 24 &&
-        bestEnemy.hp <= bestEnemy.maxHp * 0.22 &&
-        hpRatio > 0.5
+        bestEnemyDist > 11 &&
+        bestEnemyDist <= 23 &&
+        enemyHpRatio <= 0.25 &&
+        hpRatio > 0.45
       ) {
         this.castSuper(bot, bestEnemy.x, bestEnemy.z);
       }
     }
 
-    // 8. Champion combat: offensive item actives, range-checked spell combos, and ranged kiting!
+    // 11. Champion combat: actives, spell combos, velocity-leading, human orb-walk kiting & melee pursuit
     if (bestEnemy) {
-      // Use offensive item actives (axe / vine / rage) in duels (Medium & Hard)
-      if (!isEasy && bestEnemyDist <= 10.5) {
+      if (!isEasy && bestEnemyDist <= 11) {
         for (let i = 0; i < 6; i++) {
           const it = bot.items[i];
           if (!it || it === 'health_potion' || bot.itemCooldowns[i] > 0) continue;
-          const act = ITEMS[it].active;
-          if (act) {
+          if (ITEMS[it].active) {
             this.useActiveItem(bot, i, bestEnemy.x, bestEnemy.z);
           }
         }
       }
 
-      // Skillshot aim prediction (Hard leads moving targets; Easy has slight aim jitter)
       const aimX = isHard
-        ? clampArena(bestEnemy.x + bestEnemy.vx * 0.22)
+        ? clampArena(bestEnemy.x + bestEnemy.vx * 0.25)
         : isEasy
-          ? clampArena(bestEnemy.x + (Math.random() - 0.5) * 3.8)
-          : bestEnemy.x;
+          ? clampArena(bestEnemy.x + (Math.random() - 0.5) * 3.4)
+          : clampArena(bestEnemy.x + bestEnemy.vx * 0.1 + (Math.random() - 0.5) * 1.1);
       const aimZ = isHard
-        ? clampArena(bestEnemy.z + bestEnemy.vz * 0.22)
+        ? clampArena(bestEnemy.z + bestEnemy.vz * 0.25)
         : isEasy
-          ? clampArena(bestEnemy.z + (Math.random() - 0.5) * 3.8)
-          : bestEnemy.z;
+          ? clampArena(bestEnemy.z + (Math.random() - 0.5) * 3.4)
+          : clampArena(bestEnemy.z + bestEnemy.vz * 0.1 + (Math.random() - 0.5) * 1.1);
 
       const abs = CHAMPIONS[bot.championId].abilities;
       const canCast = (slot: AbilitySlot, maxRange: number) =>
         bot.abilityRanks[slot] > 0 && bot.abilityCooldowns[slot] <= 0 && bestEnemyDist <= maxRange;
 
-      const allowSpellCast = !isEasy || Math.random() < 0.48;
+      const allowSpellCast = !isEasy || Math.random() < 0.62;
       if (allowSpellCast) {
         if (bot.championId === 'wolf') {
-          if (canCast('E', 10) && hpRatio < 0.85) this.castAbility(bot, 'E', bot.x, bot.z);
+          if (canCast('E', 10) && hpRatio < 0.88) this.castAbility(bot, 'E', bot.x, bot.z);
           else if (canCast('W', 6.5)) this.castAbility(bot, 'W', bot.x, bot.z);
-          else if (!isEasy && canCast('R', abs.R.range) && bestEnemy.hp < bestEnemy.maxHp * 0.92) this.castAbility(bot, 'R', aimX, aimZ);
-          else if (canCast('Q', abs.Q.range)) this.castAbility(bot, 'Q', aimX, aimZ);
+          else if ((!isEasy || Math.random() < 0.4) && canCast('R', abs.R.range) && enemyHpRatio < 0.88) {
+            this.castAbility(bot, 'R', aimX, aimZ);
+          } else if (canCast('Q', abs.Q.range)) this.castAbility(bot, 'Q', aimX, aimZ);
         } else if (bot.championId === 'blooder') {
-          if (canCast('W', 8)) this.castAbility(bot, 'W', bot.x, bot.z);
-          else if (canCast('E', 8)) this.castAbility(bot, 'E', bot.x, bot.z);
-          else if (canCast('Q', 7)) this.castAbility(bot, 'Q', aimX, aimZ);
-          else if (!isEasy && canCast('R', abs.R.range) && bestEnemy.hp < bestEnemy.maxHp * 0.92) this.castAbility(bot, 'R', aimX, aimZ);
+          if (canCast('W', 7.8)) this.castAbility(bot, 'W', bot.x, bot.z);
+          else if (canCast('E', 7.8)) this.castAbility(bot, 'E', bot.x, bot.z);
+          else if (canCast('Q', 7.2)) this.castAbility(bot, 'Q', aimX, aimZ);
+          else if ((!isEasy || Math.random() < 0.45) && canCast('R', abs.R.range) && (enemyHpRatio < 0.72 || hpRatio < 0.6)) {
+            this.castAbility(bot, 'R', aimX, aimZ);
+          }
         } else if (bot.championId === 'slime') {
           if (bot.slimeWTimer > 0) {
             bot.slimeWTarget = { x: aimX, z: aimZ };
-          } else if (canCast('Q', 12)) this.castAbility(bot, 'Q', bot.x, bot.z);
-          else if (!isEasy && canCast('R', abs.R.radius)) this.castAbility(bot, 'R', bot.x, bot.z);
+          }
+          if (canCast('Q', 12)) this.castAbility(bot, 'Q', bot.x, bot.z);
+          else if ((!isEasy || Math.random() < 0.45) && canCast('R', abs.R.radius)) this.castAbility(bot, 'R', bot.x, bot.z);
           else if (canCast('E', abs.E.range)) this.castAbility(bot, 'E', aimX, aimZ);
-          else if (canCast('W', 13) && bestEnemyDist > 3.5) this.castAbility(bot, 'W', aimX, aimZ);
+          else if (bot.slimeWTimer <= 0 && canCast('W', 13) && bestEnemyDist > 3.5) {
+            this.castAbility(bot, 'W', aimX, aimZ);
+          }
         } else if (bot.championId === 'frogy') {
           if (canCast('Q', abs.Q.range)) this.castAbility(bot, 'Q', aimX, aimZ);
           else if (canCast('E', abs.E.range)) this.castAbility(bot, 'E', aimX, aimZ);
-          else if (!isEasy && canCast('R', abs.R.range) && bestEnemy.hp < bestEnemy.maxHp * 0.92) this.castAbility(bot, 'R', aimX, aimZ);
-          else if (canCast('W', abs.W.range) && bestEnemyDist > 7.5) this.castAbility(bot, 'W', aimX, aimZ);
+          else if ((!isEasy || Math.random() < 0.4) && canCast('R', abs.R.range) && enemyHpRatio < 0.88) {
+            this.castAbility(bot, 'R', aimX, aimZ);
+          } else if (canCast('W', abs.W.range) && bestEnemyDist > 6.0 && hpRatio > 0.38) {
+            this.castAbility(bot, 'W', aimX, aimZ);
+          }
         } else if (bot.championId === 'titan') {
           if (canCast('E', abs.E.range)) this.castAbility(bot, 'E', aimX, aimZ);
-          else if (canCast('Q', 5.2)) this.castAbility(bot, 'Q', bot.x, bot.z);
-          else if (canCast('W', 8.5)) this.castAbility(bot, 'W', bot.x, bot.z);
-          else if (!isEasy && canCast('R', 7.5) && hpRatio < 0.72) this.castAbility(bot, 'R', bot.x, bot.z);
+          else if (canCast('Q', 4.8)) this.castAbility(bot, 'Q', bot.x, bot.z);
+          else if (canCast('W', 7.5)) this.castAbility(bot, 'W', bot.x, bot.z);
+          else if ((!isEasy || Math.random() < 0.4) && canCast('R', 6.5) && (hpRatio < 0.68 || outnumbered)) {
+            this.castAbility(bot, 'R', bot.x, bot.z);
+          }
         } else if (bot.championId === 'wizard') {
           if (canCast('W', 14)) this.castAbility(bot, 'W', aimX, aimZ);
-          else if (!isEasy && canCast('R', abs.R.range) && bestEnemy.hp < bestEnemy.maxHp * 0.9) this.castAbility(bot, 'R', aimX, aimZ);
-          else if (canCast('E', abs.E.range)) this.castAbility(bot, 'E', aimX, aimZ);
+          else if ((!isEasy || Math.random() < 0.4) && canCast('R', abs.R.range) && enemyHpRatio < 0.88) {
+            this.castAbility(bot, 'R', aimX, aimZ);
+          } else if (canCast('E', abs.E.range)) this.castAbility(bot, 'E', aimX, aimZ);
         } else if (bot.championId === 'archer') {
-          if (!isEasy && canCast('R', abs.R.range) && bestEnemy.hp < bestEnemy.maxHp * 0.9) this.castAbility(bot, 'R', aimX, aimZ);
-          else if (canCast('E', abs.E.range)) this.castAbility(bot, 'E', aimX, aimZ);
+          if ((!isEasy || Math.random() < 0.4) && canCast('R', abs.R.range) && enemyHpRatio < 0.88) {
+            this.castAbility(bot, 'R', aimX, aimZ);
+          } else if (canCast('E', abs.E.range)) this.castAbility(bot, 'E', aimX, aimZ);
           else if (canCast('W', abs.W.range)) this.castAbility(bot, 'W', aimX, aimZ);
           else if (canCast('Q', abs.Q.range)) this.castAbility(bot, 'Q', aimX, aimZ);
         }
       }
 
-      // Ranged kiting (Easy bots don't kite; Medium moderate; Hard sharp kiting)
+      // Human-like orb-walking / kiting / lateral weave between auto attacks
       const isRanged = bot.attackRange > 6.5;
-      const kiteRatio = isHard ? 0.72 : 0.56;
-      if (!isEasy && isRanged && bestEnemyDist < bot.attackRange * kiteRatio && bot.attackCd > 0.12) {
+      const dxE = bot.x - bestEnemy.x;
+      const dzE = bot.z - bestEnemy.z;
+      const dLen = Math.max(1, Math.hypot(dxE, dzE));
+      const awayX = dxE / dLen;
+      const awayZ = dzE / dLen;
+      const strafeSign = (Math.floor(this.matchTime * 0.9) + bot.id.charCodeAt(bot.id.length - 1)) % 2 === 0 ? 1 : -1;
+      const strafeX = -awayZ * strafeSign;
+      const strafeZ = awayX * strafeSign;
+
+      if (!isEasy && isRanged && bot.attackCd > 0.14) {
+        if (bestEnemyDist < bot.attackRange * (isHard ? 0.78 : 0.62)) {
+          bot.targetEntityId = null;
+          bot.moveTarget = {
+            x: clampArena(bot.x + (awayX * 0.65 + safeDirX * 0.35 + strafeX * 0.25) * (isHard ? 5.8 : 4.8)),
+            z: clampArena(bot.z + (awayZ * 0.65 + safeDirZ * 0.35 + strafeZ * 0.25) * (isHard ? 5.8 : 4.8)),
+          };
+          return;
+        }
+        if (isHard && bestEnemyDist <= bot.attackRange + 0.8) {
+          bot.targetEntityId = null;
+          bot.moveTarget = {
+            x: clampArena(bot.x + strafeX * 2.8),
+            z: clampArena(bot.z + strafeZ * 2.8),
+          };
+          return;
+        }
+      }
+
+      if (!isEasy && !isRanged && bestEnemyDist > bot.attackRange + 1.2 && (Math.abs(bestEnemy.vx) > 1 || Math.abs(bestEnemy.vz) > 1)) {
         bot.targetEntityId = null;
         bot.moveTarget = {
-          x: clampArena(bot.x + retreatUnitX * (isHard ? 6.5 : 5.5)),
-          z: clampArena(bot.z + retreatUnitZ * (isHard ? 6.5 : 5.5)),
+          x: clampArena(bestEnemy.x + bestEnemy.vx * 0.28),
+          z: clampArena(bestEnemy.z + bestEnemy.vz * 0.28),
         };
         return;
       }
@@ -4059,26 +4186,53 @@ export class GameRoom {
       return;
     }
 
-    // 9. Lane farming & structure pushing
-    if (!nearOwnFountain) {
-      let nearestMinion: InternalMinion | null = null;
-      let minDist = 15;
-      let nearbyEnemyMinions = 0;
-      for (const m of this.minions) {
-        if (m.team !== bot.team && m.hp > 0 && (m.lane === bot.botLane || m.isPet)) {
-          const d = dist(bot.x, bot.z, m.x, m.z);
-          if (d < 10) nearbyEnemyMinions++;
-          if (d < minDist) {
-            minDist = d;
-            nearestMinion = m;
+    // 12. Human-like Skirmish Assist: help nearby allies fighting enemy champions (Orta & İyi)
+    if (!isEasy && hpRatio > 0.45 && !nearOwnFountain) {
+      const assistRadius = isHard ? 29 : 22;
+      let fightEnemy: InternalChampion | null = null;
+      let fightDist = Infinity;
+      for (const ally of this.champions.values()) {
+        if (ally.team !== bot.team || ally.id === bot.id || !ally.alive) continue;
+        if (dist(bot.x, bot.z, ally.x, ally.z) > assistRadius) continue;
+        for (const en of this.champions.values()) {
+          if (en.team !== bot.team && en.alive && dist(ally.x, ally.z, en.x, en.z) <= 13) {
+            const dEn = dist(bot.x, bot.z, en.x, en.z);
+            if (dEn < fightDist) {
+              fightDist = dEn;
+              fightEnemy = en;
+            }
           }
         }
       }
-      if (nearestMinion) {
-        bot.targetEntityId = nearestMinion.id;
-        // Only spend Q on wave push when there are >= 3 minions so we don't waste combat cooldowns on 1 minion
+      if (fightEnemy) {
+        bot.targetEntityId = fightEnemy.id;
+        return;
+      }
+    }
+
+    // 13. Lane farming (with last-hit priority) & structure pushing
+    if (!nearOwnFountain) {
+      let bestMinion: InternalMinion | null = null;
+      let bestMinionScore = Infinity;
+      let nearbyEnemyMinions = 0;
+      for (const m of this.minions) {
+        if (m.team !== bot.team && m.hp > 0 && (m.lane === bot.botLane || m.isPet || dist(bot.x, bot.z, m.x, m.z) < 12)) {
+          const d = dist(bot.x, bot.z, m.x, m.z);
+          if (d < 10) nearbyEnemyMinions++;
+          if (d < 16) {
+            const lastHittable = !isEasy && m.hp <= bot.ad * 1.45;
+            const score = lastHittable ? d - 12 : d + (m.hp / Math.max(1, m.maxHp)) * (isHard ? 5 : 2);
+            if (score < bestMinionScore) {
+              bestMinionScore = score;
+              bestMinion = m;
+            }
+          }
+        }
+      }
+      if (bestMinion) {
+        bot.targetEntityId = bestMinion.id;
         if (!isEasy && nearbyEnemyMinions >= 3 && bot.abilityRanks.Q > 0 && bot.abilityCooldowns.Q <= 0 && bot.championId !== 'wizard') {
-          this.castAbility(bot, 'Q', nearestMinion.x, nearestMinion.z);
+          this.castAbility(bot, 'Q', bestMinion.x, bestMinion.z);
         }
         return;
       }
@@ -4096,10 +4250,15 @@ export class GameRoom {
         }
       }
 
-      // Opportunistic nearby jungle monster if healthy and no minions/towers nearby (Medium/Hard)
-      if (!isEasy && hpRatio > (isHard ? 0.55 : 0.65)) {
+      // Opportunistic nearby jungle monster & dragon assist (Orta & İyi)
+      if (!isEasy && hpRatio > (isHard ? 0.52 : 0.62)) {
         for (const mon of this.monsters) {
-          if (mon.alive && !mon.isDragon && dist(bot.x, bot.z, mon.x, mon.z) <= 13) {
+          if (!mon.alive) continue;
+          const dMon = dist(bot.x, bot.z, mon.x, mon.z);
+          const allyFightingMon = Array.from(this.champions.values()).some(
+            (ally) => ally.team === bot.team && ally.id !== bot.id && ally.alive && dist(ally.x, ally.z, mon.x, mon.z) <= 13,
+          );
+          if ((!mon.isDragon && dMon <= 15) || (allyFightingMon && dMon <= 24)) {
             bot.targetEntityId = mon.id;
             return;
           }
@@ -4107,7 +4266,7 @@ export class GameRoom {
       }
     }
 
-    // 10. Advance smoothly along assigned lane waypoints
+    // 14. Advance smoothly along assigned lane waypoints
     const wps = LANE_WAYPOINTS[bot.botLane];
     let wp = wps[bot.botWaypointIdx];
     if (wp && dist(bot.x, bot.z, wp.x, wp.z) < 6.5) {

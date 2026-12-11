@@ -1,17 +1,21 @@
 import Peer, { type DataConnection } from 'peerjs';
 import { GameRoom, type ClientConnection } from '../server/gameEngine.ts';
-import type { ClientMessage, RoomSummary, ServerMessage, Team } from '../shared/types.ts';
+import type { ChampionId, ClientMessage, RoomSummary, ServerMessage, SuperId, Team } from '../shared/types.ts';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PEER_PREFIX = 'mobalo-room-';
 const BC_CHANNEL = 'mobalo_vercel_rooms_v1';
+const QUICK_MATCH_CODES = ['QM01', 'QM02', 'QM03', 'QM04'] as const;
 
 const ICE_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
   ],
+  iceCandidatePoolSize: 4,
 };
 
 function generateCode(): string {
@@ -20,6 +24,21 @@ function generateCode(): string {
     code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
   }
   return code;
+}
+
+function parseIncoming<T>(raw: unknown): T | null {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof raw === 'object') {
+    return raw as T;
+  }
+  return null;
 }
 
 export class VercelHybridTransport {
@@ -37,10 +56,13 @@ export class VercelHybridTransport {
 
   private guestPeer: Peer | null = null;
   private guestDataConn: DataConnection | null = null;
+  private joinAttemptSeq = 0;
+  private intentionalGuestClose = false;
 
   private bc: BroadcastChannel | null = null;
   private discoveredRooms = new Map<string, { summary: RoomSummary; expiresAt: number }>();
   private bcHeartbeat = 0;
+  private disposed = false;
 
   constructor(
     onMessage: (msg: ServerMessage) => void,
@@ -81,8 +103,8 @@ export class VercelHybridTransport {
       }
     }, 1800);
 
-    // Notify ready on next microtask so React listeners are attached
     queueMicrotask(() => {
+      if (this.disposed) return;
       this.onStatusChange(true);
       this.onMessage({
         type: 'welcome',
@@ -104,6 +126,14 @@ export class VercelHybridTransport {
       }
     }
     return list;
+  }
+
+  private extractRoomCode(roomIdOrCode: string): string {
+    const cached = this.discoveredRooms.get(roomIdOrCode)?.summary.roomCode;
+    if (cached) return cached.toUpperCase();
+    const normalized = roomIdOrCode.trim().toUpperCase();
+    const codeMatch = normalized.match(/^ODA_([A-Z0-9]+)_/);
+    return codeMatch ? codeMatch[1] : normalized;
   }
 
   private createLocalHostConn(): ClientConnection {
@@ -135,7 +165,7 @@ export class VercelHybridTransport {
     }, 33);
   }
 
-  private openHostPeer(roomCode: string) {
+  private openHostPeer(roomCode: string, onUnavailableId?: () => void) {
     this.closeHostPeer();
     try {
       const peer = new Peer(`${PEER_PREFIX}${roomCode}`, { config: ICE_CONFIG });
@@ -143,28 +173,57 @@ export class VercelHybridTransport {
 
       peer.on('connection', (dataConn) => {
         const remoteId = `p_peer_${Math.random().toString(36).slice(2, 8)}`;
+        let dcOpen = Boolean(dataConn.open);
+        const pendingQueue: string[] = [];
+
+        const flushPending = () => {
+          if (!dcOpen || !dataConn.open) return;
+          while (pendingQueue.length > 0) {
+            const payload = pendingQueue.shift();
+            if (payload !== undefined) {
+              try {
+                dataConn.send(payload);
+              } catch {
+                break;
+              }
+            }
+          }
+        };
+
         const clientConn: ClientConnection = {
           id: remoteId,
           sessionToken: remoteId,
           name: 'Misafir',
           roomId: null,
           send: (msg: ServerMessage) => {
-            if (dataConn.open) {
-              dataConn.send(JSON.stringify(msg));
-            }
+            clientConn.sendRaw(JSON.stringify(msg), msg.type === 'snapshot');
           },
           sendRaw: (raw: string, isSnapshot = false) => {
-            if (!dataConn.open) return;
+            if (!dcOpen || !dataConn.open) {
+              if (!isSnapshot && pendingQueue.length < 40) {
+                pendingQueue.push(raw);
+              }
+              return;
+            }
             if (isSnapshot && dataConn.dataChannel && dataConn.dataChannel.bufferedAmount > 48 * 1024) {
               return;
             }
-            dataConn.send(raw);
+            try {
+              dataConn.send(raw);
+            } catch {
+              // ignore transient send failure
+            }
           },
         };
         this.remoteConns.set(remoteId, { dataConn, clientConn });
 
+        dataConn.on('open', () => {
+          dcOpen = true;
+          flushPending();
+        });
+
         dataConn.on('data', (raw) => {
-          const msg = (typeof raw === 'string' ? JSON.parse(raw) : raw) as ClientMessage;
+          const msg = parseIncoming<ClientMessage>(raw);
           if (!msg || !this.hostRoom) return;
 
           if (msg.type === 'ping') {
@@ -181,6 +240,8 @@ export class VercelHybridTransport {
             const ok = this.hostRoom.addPlayer(clientConn, msg.championId, msg.superId);
             if (!ok) {
               clientConn.send({ type: 'error', message: 'Oda dolu veya maç zaten başlamış.' });
+            } else if (this.bc && this.hostRoom.status === 'lobby') {
+              this.bc.postMessage({ type: 'room_announce', summary: this.hostRoom.getSummary() });
             }
             return;
           }
@@ -206,12 +267,16 @@ export class VercelHybridTransport {
             msg.type === 'start_match'
           ) {
             this.hostRoom.handleLobbyMessage(clientConn.id, msg);
+            if (msg.type === 'start_match' && this.bc) {
+              this.bc.postMessage({ type: 'room_close', roomId: this.hostRoom.roomId });
+            }
           } else {
             this.hostRoom.handleGameMessage(clientConn.id, msg);
           }
         });
 
-        dataConn.on('close', () => {
+        const cleanupRemote = () => {
+          dcOpen = false;
           this.remoteConns.delete(remoteId);
           if (this.hostRoom) {
             if (this.hostRoom.status === 'playing') {
@@ -220,14 +285,45 @@ export class VercelHybridTransport {
               this.hostRoom.removePlayer(clientConn.id);
             }
           }
-        });
+        };
+
+        dataConn.on('close', cleanupRemote);
+        dataConn.on('error', cleanupRemote);
       });
 
-      peer.on('error', () => {
-        // Signaling unavailable or code collision — local / bot mode continues smoothly
+      peer.on('disconnected', () => {
+        if (this.hostPeer === peer && !peer.destroyed) {
+          try {
+            peer.reconnect();
+          } catch {
+            // ignore
+          }
+        }
+      });
+
+      peer.on('error', (err: { type?: string }) => {
+        if (this.hostPeer !== peer) return;
+        if (err?.type === 'unavailable-id') {
+          if (onUnavailableId) {
+            onUnavailableId();
+          } else {
+            this.onMessage({
+              type: 'error',
+              message: 'Oda kodu çakıştı. Lütfen yeniden oda oluşturun.',
+            });
+          }
+        } else if (err?.type === 'network' || err?.type === 'server-error' || err?.type === 'socket-error') {
+          this.onMessage({
+            type: 'error',
+            message: 'P2P eşleştirme sunucusuna ulaşılamadı. İnternetinizi kontrol edin.',
+          });
+        }
       });
     } catch {
-      // Ignore P2P init failures so Bot Arena still runs cleanly
+      this.onMessage({
+        type: 'error',
+        message: 'P2P oda bağlantısı başlatılamadı.',
+      });
     }
   }
 
@@ -250,22 +346,26 @@ export class VercelHybridTransport {
     }
   }
 
-  private closeGuestPeer() {
-    if (this.guestDataConn) {
-      try {
-        this.guestDataConn.close();
-      } catch {
-        // ignore
-      }
-      this.guestDataConn = null;
-    }
-    if (this.guestPeer) {
-      try {
-        this.guestPeer.destroy();
-      } catch {
-        // ignore
-      }
-      this.guestPeer = null;
+  private closeGuestPeer(graceful = true) {
+    this.intentionalGuestClose = graceful;
+    const oldConn = this.guestDataConn;
+    const oldPeer = this.guestPeer;
+    this.guestDataConn = null;
+    this.guestPeer = null;
+
+    if (oldConn || oldPeer) {
+      window.setTimeout(() => {
+        try {
+          oldConn?.close();
+        } catch {
+          // ignore
+        }
+        try {
+          oldPeer?.destroy();
+        } catch {
+          // ignore
+        }
+      }, graceful ? 140 : 0);
     }
   }
 
@@ -277,7 +377,233 @@ export class VercelHybridTransport {
     }
     this.hostRoom = null;
     this.closeHostPeer();
-    this.closeGuestPeer();
+    this.closeGuestPeer(true);
+  }
+
+  private tryJoinRoomP2P(
+    targetCode: string,
+    championId: ChampionId | undefined,
+    superId: SuperId | undefined,
+    timeoutMs: number,
+    attemptSeq: number,
+  ): Promise<{ ok: true } | { ok: false; reason: 'unavailable' | 'rejected' | 'timeout' | 'error'; message: string }> {
+    return new Promise((resolve) => {
+      try {
+        const peer = new Peer({ config: ICE_CONFIG });
+        this.guestPeer = peer;
+        this.intentionalGuestClose = false;
+        let settled = false;
+        let joinedLobby = false;
+
+        const finishFail = (
+          reason: 'unavailable' | 'rejected' | 'timeout' | 'error',
+          message: string,
+        ) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timeout);
+          if (this.guestPeer === peer) {
+            this.closeGuestPeer(false);
+          } else {
+            try {
+              peer.destroy();
+            } catch {
+              // ignore
+            }
+          }
+          resolve({ ok: false, reason, message });
+        };
+
+        const timeout = window.setTimeout(() => {
+          finishFail(
+            'timeout',
+            'Odaya bağlanılamadı. Oda kodunu kontrol edin veya kurucunun odasının açık olduğundan emin olun.',
+          );
+        }, timeoutMs);
+
+        peer.on('open', () => {
+          if (settled || attemptSeq !== this.joinAttemptSeq || this.disposed) {
+            finishFail('error', '');
+            return;
+          }
+          const conn = peer.connect(`${PEER_PREFIX}${targetCode}`, {
+            reliable: true,
+            serialization: 'json',
+          });
+          this.guestDataConn = conn;
+
+          conn.on('open', () => {
+            if (settled || attemptSeq !== this.joinAttemptSeq) return;
+            conn.send({
+              type: 'join_room',
+              roomId: targetCode,
+              playerName: this.playerName,
+              championId,
+              superId,
+            } satisfies ClientMessage);
+          });
+
+          conn.on('data', (raw) => {
+            if (attemptSeq !== this.joinAttemptSeq || this.disposed) return;
+            const serverMsg = parseIncoming<ServerMessage>(raw);
+            if (!serverMsg) return;
+
+            if (!settled) {
+              if (serverMsg.type === 'room_joined') {
+                settled = true;
+                joinedLobby = true;
+                window.clearTimeout(timeout);
+                this.onMessage(serverMsg);
+                resolve({ ok: true });
+                return;
+              }
+              if (serverMsg.type === 'error') {
+                finishFail('rejected', serverMsg.message);
+                return;
+              }
+            }
+
+            this.onMessage(serverMsg);
+          });
+
+          conn.on('close', () => {
+            if (this.intentionalGuestClose || this.disposed) return;
+            this.guestDataConn = null;
+            if (!settled) {
+              finishFail('error', 'Oda kurucusu ile bağlantı kurulamadı.');
+            } else if (joinedLobby) {
+              this.closeGuestPeer(true);
+              this.onMessage({
+                type: 'room_closed',
+                message: 'Oda kurucusu ile bağlantı kesildi.',
+              });
+            }
+          });
+
+          conn.on('error', () => {
+            if (this.intentionalGuestClose || this.disposed) return;
+            if (!settled) {
+              finishFail('error', 'Odaya WebRTC P2P bağlantısı kurulamadı.');
+            }
+          });
+        });
+
+        peer.on('error', (err: { type?: string }) => {
+          if (this.intentionalGuestClose || this.disposed) return;
+          const t = err?.type;
+          if (t === 'peer-unavailable') {
+            finishFail('unavailable', 'Oda bulunamadı. Oda kodunu kontrol edin.');
+          } else if (
+            t === 'network' ||
+            t === 'server-error' ||
+            t === 'socket-error' ||
+            t === 'socket-closed' ||
+            t === 'webrtc' ||
+            t === 'browser-incompatible' ||
+            t === 'invalid-id'
+          ) {
+            finishFail('error', 'P2P eşleştirme bağlantısı kurulamadı. Lütfen tekrar deneyin.');
+          }
+        });
+      } catch {
+        resolve({ ok: false, reason: 'error', message: 'P2P oda bağlantısı başlatılamadı.' });
+      }
+    });
+  }
+
+  private hostNewRoom(opts: {
+    roomCode: string;
+    roomName: string;
+    fillWithBots: boolean;
+    hostTeam: Team;
+    blueBotDifficulty: ClientMessage extends never ? never : NonNullable<Extract<ClientMessage, { type: 'create_room' }>['botDifficulty']>;
+    redBotDifficulty: NonNullable<Extract<ClientMessage, { type: 'create_room' }>['botDifficulty']>;
+    championId?: ChampionId;
+    superId?: SuperId;
+    quickBotStart?: boolean;
+  }) {
+    const roomId = `oda_${opts.roomCode}_${Math.random().toString(36).slice(2, 6)}`;
+    this.hostRoom = new GameRoom(roomId, opts.roomCode, opts.roomName, '3v3', opts.fillWithBots, {
+      blueBotDifficulty: opts.blueBotDifficulty,
+      redBotDifficulty: opts.redBotDifficulty,
+    });
+    const hostConn = this.createLocalHostConn();
+    this.hostRoom.addPlayer(hostConn, opts.championId, opts.superId, opts.hostTeam);
+
+    if (opts.quickBotStart) {
+      this.hostRoom.startMatch();
+      this.startHostTickLoop();
+      return;
+    }
+
+    this.openHostPeer(opts.roomCode, () => {
+      // Rare roomCode collision on PeerJS signaling -> rebind peer cleanly with fresh code
+      if (!this.hostRoom) return;
+      const fresh = generateCode();
+      this.openHostPeer(fresh);
+    });
+    if (this.bc) {
+      this.bc.postMessage({ type: 'room_announce', summary: this.hostRoom.getSummary() });
+    }
+    this.startHostTickLoop();
+  }
+
+  private async runQuickMatch(msg: Extract<ClientMessage, { type: 'quick_match' }>, attemptSeq: number) {
+    // 1. Check same-browser BroadcastChannel rooms first
+    const now = Date.now();
+    for (const item of this.discoveredRooms.values()) {
+      if (
+        item.expiresAt >= now &&
+        item.summary.status === 'lobby' &&
+        item.summary.playerCount < item.summary.maxHumans
+      ) {
+        const res = await this.tryJoinRoomP2P(
+          item.summary.roomCode,
+          msg.championId,
+          msg.superId,
+          3500,
+          attemptSeq,
+        );
+        if (attemptSeq !== this.joinAttemptSeq || this.disposed) return;
+        if (res.ok) return;
+      }
+    }
+
+    // 2. Probe shared global PeerJS quick-match slots across devices
+    for (const qmCode of QUICK_MATCH_CODES) {
+      if (attemptSeq !== this.joinAttemptSeq || this.disposed) return;
+      const res = await this.tryJoinRoomP2P(qmCode, msg.championId, msg.superId, 2600, attemptSeq);
+      if (attemptSeq !== this.joinAttemptSeq || this.disposed) return;
+      if (res.ok) return;
+      if (res.reason === 'unavailable') {
+        const hostTeam: Team = Math.random() < 0.5 ? 'blue' : 'red';
+        this.hostNewRoom({
+          roomCode: qmCode,
+          roomName: `${this.playerName} Çok Oyunculu`,
+          fillWithBots: true,
+          hostTeam,
+          blueBotDifficulty: 'medium',
+          redBotDifficulty: 'medium',
+          championId: msg.championId,
+          superId: msg.superId,
+        });
+        return;
+      }
+      // If rejected (room full or already started) or timed out, continue to next slot
+    }
+
+    if (attemptSeq !== this.joinAttemptSeq || this.disposed) return;
+    const hostTeam: Team = Math.random() < 0.5 ? 'blue' : 'red';
+    this.hostNewRoom({
+      roomCode: generateCode(),
+      roomName: `${this.playerName} Çok Oyunculu`,
+      fillWithBots: true,
+      hostTeam,
+      blueBotDifficulty: 'medium',
+      redBotDifficulty: 'medium',
+      championId: msg.championId,
+      superId: msg.superId,
+    });
   }
 
   public send(msg: ClientMessage) {
@@ -305,6 +631,7 @@ export class VercelHybridTransport {
     }
 
     if (msg.type === 'leave_room') {
+      this.joinAttemptSeq += 1;
       if (this.guestDataConn?.open) {
         try {
           this.guestDataConn.send(msg);
@@ -317,144 +644,64 @@ export class VercelHybridTransport {
       return;
     }
 
-    if (msg.type === 'create_room' || msg.type === 'quick_match') {
+    if (msg.type === 'quick_match') {
+      this.joinAttemptSeq += 1;
+      const attemptSeq = this.joinAttemptSeq;
+      this.cleanupRoom();
+      this.playerName = (msg.playerName || 'Sihirdar').trim().slice(0, 18) || 'Sihirdar';
+      void this.runQuickMatch(msg, attemptSeq);
+      return;
+    }
+
+    if (msg.type === 'create_room') {
+      this.joinAttemptSeq += 1;
       this.cleanupRoom();
       this.playerName = (msg.playerName || 'Sihirdar').trim().slice(0, 18) || 'Sihirdar';
       const roomCode = generateCode();
-      const roomId = `oda_${roomCode}_${Math.random().toString(36).slice(2, 6)}`;
+      const roomName = (msg.roomName || `${this.playerName} Arenası`).trim().slice(0, 28);
+      const hostTeam: Team =
+        msg.teamPreference === 'blue' || msg.teamPreference === 'red'
+          ? msg.teamPreference
+          : Math.random() < 0.5
+            ? 'blue'
+            : 'red';
+      const fallbackDiff = msg.botDifficulty ?? 'medium';
+      const allyDiff = msg.allyBotDifficulty ?? fallbackDiff;
+      const enemyDiff = msg.enemyBotDifficulty ?? fallbackDiff;
+      const blueDiff = hostTeam === 'blue' ? allyDiff : enemyDiff;
+      const redDiff = hostTeam === 'red' ? allyDiff : enemyDiff;
 
-      const isQuickMatch = msg.type === 'quick_match';
-      const roomName = isQuickMatch
-        ? `${this.playerName} Çok Oyunculu`
-        : (msg.roomName || `${this.playerName} Arenası`).trim().slice(0, 28);
-      const fillWithBots = isQuickMatch ? true : msg.fillWithBots;
-
-      let hostTeam: Team = Math.random() < 0.5 ? 'blue' : 'red';
-      let blueBotDifficulty = 'medium' as const;
-      let redBotDifficulty = 'medium' as const;
-
-      if (!isQuickMatch) {
-        hostTeam =
-          msg.teamPreference === 'blue' || msg.teamPreference === 'red'
-            ? msg.teamPreference
-            : Math.random() < 0.5
-              ? 'blue'
-              : 'red';
-        const fallbackDiff = msg.botDifficulty ?? 'medium';
-        const allyDiff = msg.allyBotDifficulty ?? fallbackDiff;
-        const enemyDiff = msg.enemyBotDifficulty ?? fallbackDiff;
-        const blueDiff = hostTeam === 'blue' ? allyDiff : enemyDiff;
-        const redDiff = hostTeam === 'red' ? allyDiff : enemyDiff;
-
-        this.hostRoom = new GameRoom(roomId, roomCode, roomName, '3v3', fillWithBots, {
-          blueBotDifficulty: blueDiff,
-          redBotDifficulty: redDiff,
-        });
-      } else {
-        this.hostRoom = new GameRoom(roomId, roomCode, roomName, '3v3', true, {
-          blueBotDifficulty,
-          redBotDifficulty,
-        });
-      }
-
-      const hostConn = this.createLocalHostConn();
-      this.hostRoom.addPlayer(hostConn, msg.championId, msg.superId, hostTeam);
-
-      if (!isQuickMatch && msg.quickBotStart) {
-        this.hostRoom.startMatch();
-        this.startHostTickLoop();
-      } else {
-        this.openHostPeer(roomCode);
-        if (this.bc) {
-          this.bc.postMessage({ type: 'room_announce', summary: this.hostRoom.getSummary() });
-        }
-        this.startHostTickLoop();
-      }
+      this.hostNewRoom({
+        roomCode,
+        roomName,
+        fillWithBots: msg.fillWithBots,
+        hostTeam,
+        blueBotDifficulty: blueDiff,
+        redBotDifficulty: redDiff,
+        championId: msg.championId,
+        superId: msg.superId,
+        quickBotStart: msg.quickBotStart,
+      });
       return;
     }
 
     if (msg.type === 'join_room') {
-      const normalized = msg.roomId.trim().toUpperCase();
-      if (!normalized) {
+      const targetCode = this.extractRoomCode(msg.roomId);
+      if (!targetCode) {
         this.onMessage({ type: 'error', message: 'Lütfen geçerli bir oda kodu girin.' });
         return;
       }
+      this.joinAttemptSeq += 1;
+      const attemptSeq = this.joinAttemptSeq;
       this.cleanupRoom();
       this.playerName = (msg.playerName || 'Sihirdar').trim().slice(0, 18) || 'Sihirdar';
 
-      // Extract 6-char room code if user clicked a full roomId like oda_ABC123_xyz
-      const codeMatch = normalized.match(/^ODA_([A-Z0-9]{6})_/);
-      const targetCode = codeMatch ? codeMatch[1] : normalized;
-
-      try {
-        const peer = new Peer({ config: ICE_CONFIG });
-        this.guestPeer = peer;
-        let settled = false;
-
-        const timeout = window.setTimeout(() => {
-          if (!settled) {
-            settled = true;
-            this.closeGuestPeer();
-            this.onMessage({
-              type: 'error',
-              message: 'Odaya bağlanılamadı. Oda kodunu kontrol edin veya kurucunun odasının açık olduğundan emin olun.',
-            });
-          }
-        }, 8500);
-
-        peer.on('open', () => {
-          const conn = peer.connect(`${PEER_PREFIX}${targetCode}`, { reliable: true });
-          this.guestDataConn = conn;
-
-          conn.on('open', () => {
-            settled = true;
-            window.clearTimeout(timeout);
-            conn.send({
-              type: 'join_room',
-              roomId: targetCode,
-              playerName: this.playerName,
-              championId: msg.championId,
-              superId: msg.superId,
-            } satisfies ClientMessage);
-          });
-
-          conn.on('data', (raw) => {
-            const serverMsg = (typeof raw === 'string' ? JSON.parse(raw) : raw) as ServerMessage;
-            if (serverMsg) {
-              this.onMessage(serverMsg);
-            }
-          });
-
-          conn.on('close', () => {
-            if (!settled) {
-              settled = true;
-              window.clearTimeout(timeout);
-            }
-            this.guestDataConn = null;
-            this.onMessage({ type: 'error', message: 'Oda kurucusu ile bağlantı kesildi.' });
-          });
-
-          conn.on('error', () => {
-            if (!settled) {
-              settled = true;
-              window.clearTimeout(timeout);
-              this.closeGuestPeer();
-              this.onMessage({ type: 'error', message: 'Odaya WebRTC P2P bağlantısı kurulamadı.' });
-            }
-          });
-        });
-
-        peer.on('error', () => {
-          if (!settled) {
-            settled = true;
-            window.clearTimeout(timeout);
-            this.closeGuestPeer();
-            this.onMessage({ type: 'error', message: 'Oda bulunamadı. Oda kodunu kontrol edin.' });
-          }
-        });
-      } catch {
-        this.onMessage({ type: 'error', message: 'P2P oda bağlantısı başlatılamadı.' });
-      }
+      void this.tryJoinRoomP2P(targetCode, msg.championId, msg.superId, 13_500, attemptSeq).then((res) => {
+        if (attemptSeq !== this.joinAttemptSeq || this.disposed) return;
+        if (!res.ok && res.message) {
+          this.onMessage({ type: 'error', message: res.message });
+        }
+      });
       return;
     }
 
@@ -477,6 +724,9 @@ export class VercelHybridTransport {
         msg.type === 'start_match'
       ) {
         this.hostRoom.handleLobbyMessage(this.selfId, msg);
+        if (msg.type === 'start_match' && this.bc) {
+          this.bc.postMessage({ type: 'room_close', roomId: this.hostRoom.roomId });
+        }
       } else {
         this.hostRoom.handleGameMessage(this.selfId, msg);
       }
@@ -484,6 +734,8 @@ export class VercelHybridTransport {
   }
 
   public dispose() {
+    this.disposed = true;
+    this.joinAttemptSeq += 1;
     window.clearInterval(this.bcHeartbeat);
     this.cleanupRoom();
     if (this.bc) {

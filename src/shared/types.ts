@@ -411,4 +411,5 @@ export type ServerMessage =
   | { type: 'lobby_update'; lobby: RoomLobbyState }
   | { type: 'match_started'; snapshot: GameSnapshot; selfId?: string }
   | { type: 'snapshot'; snapshot: GameSnapshot }
+  | { type: 'room_closed'; message: string }
   | { type: 'error'; message: string };

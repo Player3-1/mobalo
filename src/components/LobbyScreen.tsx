@@ -86,25 +86,25 @@ function formatClockTime(sec: number): string {
 }
 
 const DIFF_LABELS: Record<BotDifficultySetting, string> = {
-  easy: 'Kolay',
+  easy: 'Kötü',
   medium: 'Orta',
-  hard: 'Zor',
+  hard: 'İyi',
   random: 'Rastgele',
 };
 
 const DIFF_SHORT_LABELS: Record<BotDifficultySetting, string> = {
-  easy: 'Kolay',
+  easy: 'Kötü',
   medium: 'Orta',
-  hard: 'Zor',
+  hard: 'İyi',
   random: 'Rast.',
 };
 
-const DIFF_NEXT: Record<BotDifficultySetting, BotDifficultySetting> = {
-  easy: 'medium',
-  medium: 'hard',
-  hard: 'random',
-  random: 'easy',
-};
+function diffActiveClass(d: BotDifficultySetting): string {
+  if (d === 'easy') return 'bg-emerald-700/80 border-emerald-300 text-white';
+  if (d === 'medium') return 'bg-amber-600/80 border-amber-300 text-white';
+  if (d === 'hard') return 'bg-rose-700/80 border-rose-300 text-white';
+  return 'bg-purple-700/80 border-purple-300 text-white';
+}
 
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   connected,
@@ -313,61 +313,89 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         {/* Scrollable Content */}
         <div className="relative z-10 flex-1 min-h-0 overflow-y-auto">
           <div className="max-w-[1440px] mx-auto px-5 py-5 flex flex-col gap-5">
-            {/* Host Bot Difficulty Bar */}
-            {selfPlayer?.isHost && currentLobby.fillWithBots && (
-              <div className="lol-panel rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-xs font-bold text-[#f0e6d2]">
-                  <Bot className="w-4 h-4 text-[#0ac8b9]" />
-                  <span>Oda Bot Zorluğu</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-4 text-xs">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sky-200/75">Tümü:</span>
-                    {(['easy', 'medium', 'hard', 'random'] as const).map((d) => (
-                      <button
-                        key={d}
-                        onClick={() => onSetBotDifficulty('all', d)}
-                        className="px-2.5 py-1 rounded text-[11px] font-semibold lol-slot text-slate-200 hover:border-[#c8aa6e] hover:text-[#f6c453] cursor-pointer"
-                      >
-                        {DIFF_SHORT_LABELS[d]}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sky-300">Mavi:</span>
-                    {(['easy', 'medium', 'hard', 'random'] as const).map((d) => (
-                      <button
-                        key={d}
-                        onClick={() => onSetBotDifficulty('blue', d)}
-                        className={`px-2.5 py-1 rounded text-[11px] font-semibold border cursor-pointer ${
-                          currentLobby.blueBotDifficulty === d
-                            ? 'bg-sky-700/70 border-sky-300 text-white'
-                            : 'lol-slot text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        {DIFF_SHORT_LABELS[d]}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-rose-300">Kırmızı:</span>
-                    {(['easy', 'medium', 'hard', 'random'] as const).map((d) => (
-                      <button
-                        key={d}
-                        onClick={() => onSetBotDifficulty('red', d)}
-                        className={`px-2.5 py-1 rounded text-[11px] font-semibold border cursor-pointer ${
-                          currentLobby.redBotDifficulty === d
-                            ? 'bg-rose-700/70 border-rose-300 text-white'
-                            : 'lol-slot text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        {DIFF_SHORT_LABELS[d]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+            {errorMsg && (
+              <div className="px-4 py-2.5 rounded-lg bg-rose-950/85 border border-rose-400/50 text-rose-100 text-xs font-medium">
+                {errorMsg}
               </div>
             )}
+            {/* Host Bot Difficulty Bar */}
+            {selfPlayer?.isHost && currentLobby.fillWithBots && (() => {
+              const blueSlots = currentLobby.botSlots?.blue ?? [];
+              const redSlots = currentLobby.botSlots?.red ?? [];
+              const blueUniform = (d: BotDifficultySetting) =>
+                blueSlots.length > 0
+                  ? blueSlots.every((s) => s.difficulty === d)
+                  : currentLobby.blueBotDifficulty === d;
+              const redUniform = (d: BotDifficultySetting) =>
+                redSlots.length > 0
+                  ? redSlots.every((s) => s.difficulty === d)
+                  : currentLobby.redBotDifficulty === d;
+
+              return (
+                <div className="lol-panel rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#f0e6d2]">
+                    <Bot className="w-4 h-4 text-[#0ac8b9]" />
+                    <span>Oda Bot Seviyesi</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 text-xs">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sky-200/75">Tümü:</span>
+                      {(['easy', 'medium', 'hard', 'random'] as const).map((d) => {
+                        const active = blueUniform(d) && redUniform(d);
+                        return (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => onSetBotDifficulty('all', d)}
+                            className={`px-2.5 py-1 rounded text-[11px] font-semibold border cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[#0ac8b9]/30 border-[#0ac8b9] text-white'
+                                : 'lol-slot text-slate-200 hover:border-[#c8aa6e] hover:text-[#f6c453]'
+                            }`}
+                          >
+                            {DIFF_SHORT_LABELS[d]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sky-300">Mavi:</span>
+                      {(['easy', 'medium', 'hard', 'random'] as const).map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => onSetBotDifficulty('blue', d)}
+                          className={`px-2.5 py-1 rounded text-[11px] font-semibold border cursor-pointer transition-colors ${
+                            blueUniform(d)
+                              ? 'bg-sky-700/75 border-sky-300 text-white'
+                              : 'lol-slot text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {DIFF_SHORT_LABELS[d]}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-rose-300">Kırmızı:</span>
+                      {(['easy', 'medium', 'hard', 'random'] as const).map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => onSetBotDifficulty('red', d)}
+                          className={`px-2.5 py-1 rounded text-[11px] font-semibold border cursor-pointer transition-colors ${
+                            redUniform(d)
+                              ? 'bg-rose-700/75 border-rose-300 text-white'
+                              : 'lol-slot text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {DIFF_SHORT_LABELS[d]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* 3-Column League Draft Room */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -432,29 +460,65 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       );
                     }
 
-                    const slotDiff = currentLobby.botSlots?.blue?.[idx]?.difficulty ?? currentLobby.blueBotDifficulty ?? 'medium';
+                    const slotCfg = currentLobby.botSlots?.blue?.[idx];
+                    const slotDiff = slotCfg?.difficulty ?? currentLobby.blueBotDifficulty ?? 'medium';
+                    const slotChamp = slotCfg?.championId ?? 'random';
                     return (
                       <div
                         key={`bot-blue-${idx}`}
-                        className="flex items-center justify-between px-3 py-2.5 rounded-lg lol-slot border-sky-500/25"
+                        className="flex flex-col gap-2 px-3 py-2.5 rounded-lg lol-slot border-sky-500/25"
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-10 h-10 rounded-full bg-sky-900/60 border border-sky-400/50 flex items-center justify-center text-sky-300 shrink-0">
-                            <Bot className="w-5 h-5" />
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {slotChamp !== 'random' ? (
+                              <ChampionCrestIcon championId={slotChamp} className="w-9 h-9 shrink-0" />
+                            ) : (
+                              <div className="w-9 h-9 rounded-full bg-sky-900/60 border border-sky-400/50 flex items-center justify-center text-sky-300 shrink-0">
+                                <Bot className="w-4 h-4" />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-sky-100 truncate">Mavi Bot #{idx + 1}</div>
+                              <div className="text-[11px] text-sky-200/70 truncate">
+                                {DIFF_LABELS[slotDiff]} · {slotChamp === 'random' ? 'Rastgele' : CHAMPIONS[slotChamp].name}
+                              </div>
+                            </div>
                           </div>
-                          <div className="min-w-0">
-                            <div className="text-sm font-semibold text-sky-100 truncate">Mavi Bot #{idx + 1}</div>
-                            <div className="text-xs text-sky-200/70">Zorluk: {DIFF_LABELS[slotDiff]}</div>
-                          </div>
+                          {selfPlayer?.isHost && (
+                            <select
+                              aria-label={`Mavi Bot ${idx + 1} Şampiyonu`}
+                              value={slotChamp}
+                              onChange={(e) =>
+                                onSetBotSlot('blue', idx, { championId: e.target.value as ChampionId | 'random' })
+                              }
+                              className="px-2 py-1 rounded text-[11px] bg-[#071c33] border border-sky-400/35 text-sky-100 focus:outline-none focus:border-[#0ac8b9] cursor-pointer"
+                            >
+                              <option value="random">Rastgele</option>
+                              {CHAMPION_LIST.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                         </div>
                         {selfPlayer?.isHost && (
-                          <button
-                            type="button"
-                            onClick={() => onSetBotSlot('blue', idx, { difficulty: DIFF_NEXT[slotDiff] })}
-                            className="px-2 py-1 rounded text-[11px] font-semibold lol-slot hover:border-[#c8aa6e] text-sky-100 cursor-pointer shrink-0"
-                          >
-                            {DIFF_SHORT_LABELS[DIFF_NEXT[slotDiff]]}
-                          </button>
+                          <div className="grid grid-cols-4 gap-1">
+                            {(['easy', 'medium', 'hard', 'random'] as const).map((d) => (
+                              <button
+                                key={d}
+                                type="button"
+                                onClick={() => onSetBotSlot('blue', idx, { difficulty: d })}
+                                className={`py-1 rounded text-[10px] font-bold border transition-colors cursor-pointer ${
+                                  slotDiff === d
+                                    ? diffActiveClass(d)
+                                    : 'bg-[#081d34]/70 border-sky-400/20 text-sky-200/75 hover:text-white'
+                                }`}
+                              >
+                                {DIFF_SHORT_LABELS[d]}
+                              </button>
+                            ))}
+                          </div>
                         )}
                       </div>
                     );
@@ -704,29 +768,65 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       );
                     }
 
-                    const slotDiff = currentLobby.botSlots?.red?.[idx]?.difficulty ?? currentLobby.redBotDifficulty ?? 'medium';
+                    const slotCfg = currentLobby.botSlots?.red?.[idx];
+                    const slotDiff = slotCfg?.difficulty ?? currentLobby.redBotDifficulty ?? 'medium';
+                    const slotChamp = slotCfg?.championId ?? 'random';
                     return (
                       <div
                         key={`bot-red-${idx}`}
-                        className="flex items-center justify-between px-3 py-2.5 rounded-lg lol-slot border-rose-500/25"
+                        className="flex flex-col gap-2 px-3 py-2.5 rounded-lg lol-slot border-rose-500/25"
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-10 h-10 rounded-full bg-rose-900/60 border border-rose-400/50 flex items-center justify-center text-rose-300 shrink-0">
-                            <Bot className="w-5 h-5" />
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {slotChamp !== 'random' ? (
+                              <ChampionCrestIcon championId={slotChamp} className="w-9 h-9 shrink-0" />
+                            ) : (
+                              <div className="w-9 h-9 rounded-full bg-rose-900/60 border border-rose-400/50 flex items-center justify-center text-rose-300 shrink-0">
+                                <Bot className="w-4 h-4" />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-rose-100 truncate">Kırmızı Bot #{idx + 1}</div>
+                              <div className="text-[11px] text-rose-200/70 truncate">
+                                {DIFF_LABELS[slotDiff]} · {slotChamp === 'random' ? 'Rastgele' : CHAMPIONS[slotChamp].name}
+                              </div>
+                            </div>
                           </div>
-                          <div className="min-w-0">
-                            <div className="text-sm font-semibold text-rose-100 truncate">Kırmızı Bot #{idx + 1}</div>
-                            <div className="text-xs text-rose-200/70">Zorluk: {DIFF_LABELS[slotDiff]}</div>
-                          </div>
+                          {selfPlayer?.isHost && (
+                            <select
+                              aria-label={`Kırmızı Bot ${idx + 1} Şampiyonu`}
+                              value={slotChamp}
+                              onChange={(e) =>
+                                onSetBotSlot('red', idx, { championId: e.target.value as ChampionId | 'random' })
+                              }
+                              className="px-2 py-1 rounded text-[11px] bg-[#2a111c] border border-rose-400/35 text-rose-100 focus:outline-none focus:border-[#0ac8b9] cursor-pointer"
+                            >
+                              <option value="random">Rastgele</option>
+                              {CHAMPION_LIST.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                         </div>
                         {selfPlayer?.isHost && (
-                          <button
-                            type="button"
-                            onClick={() => onSetBotSlot('red', idx, { difficulty: DIFF_NEXT[slotDiff] })}
-                            className="px-2 py-1 rounded text-[11px] font-semibold lol-slot hover:border-[#c8aa6e] text-rose-100 cursor-pointer shrink-0"
-                          >
-                            {DIFF_SHORT_LABELS[DIFF_NEXT[slotDiff]]}
-                          </button>
+                          <div className="grid grid-cols-4 gap-1">
+                            {(['easy', 'medium', 'hard', 'random'] as const).map((d) => (
+                              <button
+                                key={d}
+                                type="button"
+                                onClick={() => onSetBotSlot('red', idx, { difficulty: d })}
+                                className={`py-1 rounded text-[10px] font-bold border transition-colors cursor-pointer ${
+                                  slotDiff === d
+                                    ? diffActiveClass(d)
+                                    : 'bg-[#1f0c16]/70 border-rose-400/20 text-rose-200/75 hover:text-white'
+                                }`}
+                              >
+                                {DIFF_SHORT_LABELS[d]}
+                              </button>
+                            ))}
+                          </div>
                         )}
                       </div>
                     );

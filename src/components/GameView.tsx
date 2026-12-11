@@ -804,35 +804,54 @@ export const GameView: React.FC<GameViewProps> = ({
                   );
                 })}
                 {/* F Süper Slot */}
-                <div className="relative flex flex-col items-center pl-2 ml-1 border-l border-[#785a28]/40">
-                  <button
-                    onMouseEnter={() => handleAbilityHover('F')}
-                    onMouseLeave={() => handleAbilityHover(null)}
-                    onClick={() => {
-                      const mw = rendererRef.current?.mouseWorld ?? { x: self.x, z: self.z };
-                      send({ type: 'cmd_super', tx: mw.x, tz: mw.z });
-                    }}
-                    className={`relative w-12 h-12 rounded-lg overflow-hidden flex items-center justify-center transition-all cursor-pointer hextech-slot ${
-                      self.superCooldown > 0 ? 'border-slate-700' : 'border-[#f6c453] hover:brightness-110'
-                    }`}
-                  >
-                    <SuperArtworkIcon superId={superDef.id} className="w-10 h-10" />
-                    <span className="absolute top-0.5 left-1 text-[10px] font-mono-nums font-bold text-[#f6c453] drop-shadow">
-                      F
-                    </span>
-                    <span className="absolute bottom-0.5 right-1 text-[9px] text-slate-200 font-mono-nums font-semibold drop-shadow">
-                      {superDef.cooldown}s
-                    </span>
-                    {self.superCooldown > 0 && (
-                      <div className="absolute inset-0 bg-black/82 flex items-center justify-center font-mono-nums font-bold text-xs text-white">
-                        {Math.ceil(self.superCooldown)}
-                      </div>
-                    )}
-                  </button>
-                  <span className="mt-1 text-[9px] font-semibold text-[#f6c453] truncate max-w-[54px]">
-                    {superDef.name}
-                  </span>
-                </div>
+                {(() => {
+                  const hasExecTarget =
+                    self.alive &&
+                    superDef.id === 'execute' &&
+                    self.superCooldown <= 0 &&
+                    snapshot.champions.some(
+                      (en) =>
+                        en.alive &&
+                        en.team !== self.team &&
+                        en.hp <= en.maxHp * 0.4 &&
+                        Math.hypot(en.x - self.x, en.z - self.z) <= 20,
+                    );
+                  return (
+                    <div className="relative flex flex-col items-center pl-2 ml-1 border-l border-[#785a28]/40">
+                      <button
+                        onMouseEnter={() => handleAbilityHover('F')}
+                        onMouseLeave={() => handleAbilityHover(null)}
+                        onClick={() => {
+                          const mw = rendererRef.current?.mouseWorld ?? { x: self.x, z: self.z };
+                          send({ type: 'cmd_super', tx: mw.x, tz: mw.z });
+                        }}
+                        className={`relative w-12 h-12 rounded-lg overflow-hidden flex items-center justify-center transition-all cursor-pointer hextech-slot ${
+                          self.superCooldown > 0
+                            ? 'border-slate-700'
+                            : hasExecTarget
+                              ? 'border-red-500 ring-2 ring-red-500/80 animate-pulse'
+                              : 'border-[#f6c453] hover:brightness-110'
+                        }`}
+                      >
+                        <SuperArtworkIcon superId={superDef.id} className="w-10 h-10" />
+                        <span className="absolute top-0.5 left-1 text-[10px] font-mono-nums font-bold text-[#f6c453] drop-shadow">
+                          F
+                        </span>
+                        <span className="absolute bottom-0.5 right-1 text-[9px] text-slate-200 font-mono-nums font-semibold drop-shadow">
+                          {superDef.cooldown}s
+                        </span>
+                        {self.superCooldown > 0 && (
+                          <div className="absolute inset-0 bg-black/82 flex items-center justify-center font-mono-nums font-bold text-xs text-white">
+                            {Math.ceil(self.superCooldown)}
+                          </div>
+                        )}
+                      </button>
+                      <span className="mt-1 text-[9px] font-semibold text-[#f6c453] truncate max-w-[54px]">
+                        {superDef.name}
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Segmented HP & XP Bars */}
@@ -1023,7 +1042,7 @@ export const GameView: React.FC<GameViewProps> = ({
                                   : 'bg-rose-950/70 border border-rose-500/50 text-rose-300'
                               }`}
                             >
-                              {c.botDifficulty === 'easy' ? 'Kolay' : c.botDifficulty === 'medium' ? 'Orta' : 'Zor'}
+                              {c.botDifficulty === 'easy' ? 'Kötü' : c.botDifficulty === 'medium' ? 'Orta' : 'İyi'}
                             </span>
                           )}
                         </span>

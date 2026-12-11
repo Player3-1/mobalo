@@ -55,6 +55,7 @@ interface FloatingTextItem {
 
 interface ProjectedBar {
   el: HTMLDivElement;
+  hpWrap?: HTMLDivElement;
   hpFill: HTMLDivElement;
   hpTrail: HTMLDivElement;
   shieldFill: HTMLDivElement;
@@ -66,6 +67,7 @@ interface ProjectedBar {
   lastManaPct: number;
   lastShieldPct: number;
   lastLevel: number;
+  lastExecReady?: boolean;
   visible: boolean;
 }
 
@@ -1551,15 +1553,25 @@ export class ArenaRenderer {
         }
       }
       if (entry.actor.executeRing) {
-        entry.actor.executeRing.visible = Boolean(
+        const execReady = Boolean(
           c.alive &&
             selfChamp &&
             selfChamp.alive &&
             selfChamp.superId === 'execute' &&
             selfChamp.superCooldown <= 0 &&
             c.team !== selfTeam &&
-            c.hp <= c.maxHp * 0.25,
+            c.hp <= c.maxHp * 0.4,
         );
+        entry.actor.executeRing.visible = execReady;
+        if (entry.bar.hpWrap && entry.bar.lastExecReady !== execReady) {
+          entry.bar.lastExecReady = execReady;
+          entry.bar.hpWrap.style.border = execReady
+            ? '1px solid #ef4444'
+            : '1px solid rgba(200,155,60,0.55)';
+          entry.bar.hpWrap.style.boxShadow = execReady
+            ? '0 0 10px rgba(239, 68, 68, 0.95)'
+            : 'none';
+        }
       }
     }
 
@@ -2223,6 +2235,7 @@ export class ArenaRenderer {
     this.overlayLayer.appendChild(el);
     return {
       el,
+      hpWrap,
       hpFill,
       hpTrail,
       shieldFill,
@@ -2233,6 +2246,7 @@ export class ArenaRenderer {
       lastManaPct: 100,
       lastShieldPct: 0,
       lastLevel: c.level,
+      lastExecReady: false,
       visible: true,
     };
   }
@@ -2775,8 +2789,9 @@ export class ArenaRenderer {
         actor.dragonShieldDome.scale.setScalar(dp);
       }
       if (actor.executeRing && actor.executeRing.visible) {
-        const ep = 1 + Math.sin(elapsed * 9) * 0.1;
-        actor.executeRing.scale.setScalar(ep);
+        const ep = 1 + Math.sin(elapsed * 8.5) * 0.08;
+        actor.executeRing.scale.set(ep, 1, ep);
+        actor.executeRing.rotation.y += dt * 2.2;
       }
 
       if (actor.extraSpin) {

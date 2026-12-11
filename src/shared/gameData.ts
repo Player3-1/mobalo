@@ -879,7 +879,7 @@ export const SUPERS: Record<SuperId, SuperDefinition> = {
   heal: {
     id: 'heal',
     name: 'Şifa',
-    description: 'Canın anında %25 yenilenir ve 3 saniye boyunca canın saniye başı %3’er artar.',
+    description: 'Canın anında %50 yenilenir ve 3 saniye boyunca canın saniye başı %3’er artar.',
     cooldown: 180,
     color: '#22c55e',
     targetType: 'self',
@@ -887,7 +887,7 @@ export const SUPERS: Record<SuperId, SuperDefinition> = {
   might: {
     id: 'might',
     name: 'Kuvvet',
-    description: '3 saniye boyunca verdiğin hasar +%50 artar.',
+    description: '5 saniye boyunca verdiğin hasar +%50 artar.',
     cooldown: 180,
     color: '#f97316',
     targetType: 'self',
@@ -895,7 +895,7 @@ export const SUPERS: Record<SuperId, SuperDefinition> = {
   shield: {
     id: 'shield',
     name: 'Kalkan',
-    description: '3 saniye boyunca %50 daha az hasar alırsın.',
+    description: '4 saniye boyunca %50 daha az hasar alırsın.',
     cooldown: 180,
     color: '#38bdf8',
     targetType: 'self',
@@ -911,7 +911,7 @@ export const SUPERS: Record<SuperId, SuperDefinition> = {
   poison: {
     id: 'poison',
     name: 'Zehir',
-    description: 'Basılan rakibe 3sn %50 zayıflık ve %25 yavaşlık verir (6.5 menzil).',
+    description: 'Basılan rakibe 6sn %50 zayıflık ve %25 yavaşlık verir (6.5 menzil).',
     cooldown: 180,
     color: '#a3e635',
     targetType: 'enemy',
@@ -927,7 +927,7 @@ export const SUPERS: Record<SuperId, SuperDefinition> = {
   execute: {
     id: 'execute',
     name: 'Kopart',
-    description: 'Canı %25 veya daha az olan rakibe basıldığında tek atar (etrafında kırmızı çember görünür).',
+    description: 'Canı %40 veya daha az olan rakibe basıldığında tek atar (etrafında kırmızı çember görünür).',
     cooldown: 300,
     color: '#dc2626',
     targetType: 'enemy',

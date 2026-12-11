@@ -140,6 +140,12 @@ export default function App() {
             snapshotListenersRef.current.forEach((fn) => fn(msg.snapshot));
           }
           break;
+        case 'room_closed':
+          inMatchRef.current = false;
+          setInitialSnapshot(null);
+          setCurrentLobby(null);
+          setErrorMsg(msg.message);
+          break;
         case 'error':
           setErrorMsg(msg.message);
           break;
@@ -217,8 +223,38 @@ export default function App() {
         setConnected(false);
         window.clearInterval(pingTimer);
         if (!wsEverOpened) {
-          // Static host (e.g. Vercel custom domain without WebSocket server): switch cleanly to browser/P2P engine
-          startHybridFallback();
+          if (getCustomWsUrl()) {
+            attempt += 1;
+            const delay = Math.min(2500, 350 * Math.pow(1.6, attempt));
+            window.clearTimeout(reconnectTimer);
+            reconnectTimer = window.setTimeout(connect, delay);
+            return;
+          }
+          // Check if a real Node/Express WebSocket backend exists before falling back to P2P
+          const ctrl = new AbortController();
+          const probeTimeout = window.setTimeout(() => ctrl.abort(), 1600);
+          fetch('/api/health', { signal: ctrl.signal, cache: 'no-store' })
+            .then(async (res) => {
+              const ct = res.headers.get('content-type') || '';
+              if (res.ok && ct.includes('application/json')) {
+                const data = (await res.json().catch(() => null)) as { ok?: boolean } | null;
+                if (data?.ok) return true;
+              }
+              return false;
+            })
+            .catch(() => false)
+            .then((hasServer) => {
+              window.clearTimeout(probeTimeout);
+              if (!alive) return;
+              if (hasServer) {
+                attempt += 1;
+                const delay = Math.min(2500, 350 * Math.pow(1.6, attempt));
+                window.clearTimeout(reconnectTimer);
+                reconnectTimer = window.setTimeout(connect, delay);
+              } else {
+                startHybridFallback();
+              }
+            });
           return;
         }
         attempt += 1;
